@@ -5,6 +5,7 @@
 //   卡上有別的模型：先改名成 NN_MDL/yolov7_tiny_6cls.bak（不複製、不刪，位元組不變；備份已存在就停下不動）→
 //   下載到 .tmp → 讀回算 CRC32 → 改名成正式檔名 → 再讀回核對。
 // 還原版（編譯時最前面加 #define WRITER_RESTORE 1）：把 .bak 改回 yolov7_tiny.nb，v6 改名成 yolov7_tiny_v6.nb。
+// v3.1：結果另外以 GET /result/<MAC>/<OK|FAIL|INFO>/<說明>/<crc32> 打到筆電 :3001，看 http.server 的 log 就知道每台結果。
 // 程式也開 OTA（ota_server.py），寫完之後可以直接無線推 hub_node。序列埠每行 [SD] 開頭，結果是 "[SD] RESULT ..."。
 // 編譯：FQBN 加 :08_OTAMode=Enable,06_LoadNNModelSource=sd；Wi-Fi 設定在 secrets.h（不進 git）。
 #include <WiFi.h>
@@ -15,9 +16,9 @@
 #include <stdlib.h>
 
 #ifdef WRITER_RESTORE
-#define FW_TAG "sd_model_writer v3 (restore)"
+#define FW_TAG "sd_model_writer v3.1 (restore)"
 #else
-#define FW_TAG "sd_model_writer v3"
+#define FW_TAG "sd_model_writer v3.1"
 #endif
 #define MODEL_HOST OTA_SERVER_IP        // 筆電熱點 IP
 #define MODEL_PORT 3001
@@ -43,6 +44,18 @@ uint32_t crc32Update(uint32_t c, const uint8_t *p, size_t n) {
     for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
   }
   return ~c;
+}
+
+char macStr[13];
+
+// FW v3.1: the result also goes to the laptop as  GET /result/<MAC>/<OK|FAIL>/<what>/<crc32>  on MODEL_PORT, so the
+// http.server log (stderr) shows every board's outcome without a serial cable. 404 there is expected and harmless.
+void result(const char *code, const char *msg, uint32_t crc = 0) {
+  Serial.print("[SD] RESULT "); Serial.print(code); Serial.print(": "); Serial.println(msg);
+  char url[160]; int k = sprintf(url, "/result/%s/%s/", macStr, code);
+  for (const char *m = msg; *m && k < 140; m++) url[k++] = (*m == ' ' || *m == ';' || *m == '(' || *m == ')') ? '_' : *m;
+  sprintf(url + k, "/%08lX", (unsigned long)crc);
+  for (int i = 0; i < 3; i++) { int s = sd_open(MODEL_HOST, MODEL_PORT, url); if (s >= 0) { char c; sd_read(s, &c, 1); sd_close(s); break; } delay(1000); }
 }
 
 bool download(const char *path, long &gotLen, uint32_t &crc) {
@@ -119,9 +132,12 @@ void setup() {
   int st = WL_IDLE_STATUS;
   while (st != WL_CONNECTED) { st = WiFi.begin(ssid, pass); delay(2000); }
   Serial.print("[SD] IP="); Serial.println(WiFi.localIP());
+  byte mac[6]; WiFi.macAddress(mac);
+  sprintf(macStr, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  Serial.print("[SD] MAC "); Serial.println(macStr);
   ota.start_OTA_threads(OTA_SERVER_PORT, otaServer);   // whatever happens below, hub_node can be pushed back by OTA
 
-  if (!fs.begin()) { Serial.println("[SD] RESULT FAIL: SD card mount failed (no card / bad card / not FAT32)"); return; }
+  if (!fs.begin()) { result("FAIL", "SD card mount failed (no card / bad card / not FAT32)"); return; }
   Serial.print("[SD] root="); Serial.print(fs.getRootPath());
   Serial.print(" free MB="); Serial.print((long)(fs.get_free_space() / 1024 / 1024));
   Serial.print(" used MB="); Serial.println((long)(fs.get_used_space() / 1024 / 1024));
@@ -141,32 +157,32 @@ void setup() {
   if (haveBak) printFile("backup", bak, len2, crc2);
 
 #ifdef WRITER_RESTORE
-  if (!haveBak) { Serial.println("[SD] RESULT FAIL: no backup to restore; nothing changed"); return; }
+  if (!haveBak) { result("FAIL", "no backup to restore; nothing changed"); return; }
   if (haveFin) {
     if (fs.exists(v6)) fs.remove(v6);
-    if (!fs.rename(fin, v6)) { Serial.println("[SD] RESULT FAIL: rename current model aside; nothing changed"); return; }
+    if (!fs.rename(fin, v6)) { result("FAIL", "rename current model aside; nothing changed"); return; }
   }
-  if (!fs.rename(bak, fin)) { Serial.println("[SD] RESULT FAIL: rename backup back (current model is at yolov7_tiny_v6.nb)"); return; }
-  if (!readBack(fin, len, crc) || len != len2 || crc != crc2) { Serial.println("[SD] RESULT FAIL: restored file differs"); return; }
-  printFile("RESULT OK restored", fin, len, crc);
+  if (!fs.rename(bak, fin)) { result("FAIL", "rename backup back (current model is at yolov7_tiny_v6.nb)"); return; }
+  if (!readBack(fin, len, crc) || len != len2 || crc != crc2) { result("FAIL", "restored file differs"); return; }
+  printFile("RESULT OK restored", fin, len, crc); result("OK", "restored", crc);
 #else
-  if (haveFin && len == NEW_LEN && crc == NEW_CRC) { printFile("RESULT OK already installed", fin, len, crc); return; }
+  if (haveFin && len == NEW_LEN && crc == NEW_CRC) { printFile("RESULT OK already installed", fin, len, crc); result("OK", "already installed", crc); return; }
   if (haveFin) {
-    if (haveBak) { Serial.println("[SD] RESULT FAIL: backup already exists and current model is not v6; nothing changed"); return; }
-    if (!fs.rename(fin, bak)) { Serial.println("[SD] RESULT FAIL: could not rename current model to backup; nothing changed"); return; }
-    if (!readBack(bak, len2, crc2) || len2 != len || crc2 != crc) { Serial.println("[SD] RESULT FAIL: backup read-back differs"); return; }
-    printFile("backed up", bak, len2, crc2);
+    if (haveBak) { result("FAIL", "backup already exists and current model is not v6; nothing changed"); return; }
+    if (!fs.rename(fin, bak)) { result("FAIL", "could not rename current model to backup; nothing changed"); return; }
+    if (!readBack(bak, len2, crc2) || len2 != len || crc2 != crc) { result("FAIL", "backup read-back differs"); return; }
+    printFile("backed up", bak, len2, crc2); result("INFO", len2 == OLD_LEN && crc2 == OLD_CRC ? "backed up old 6-class" : "backed up unknown model", crc2);
   }
   long dlLen = 0, rbLen = 0; uint32_t dlCrc = 0, rbCrc = 0;
-  if (!download(tmp, dlLen, dlCrc)) { Serial.println("[SD] RESULT FAIL: download (old model kept as yolov7_tiny_6cls.bak)"); return; }
+  if (!download(tmp, dlLen, dlCrc)) { result("FAIL", "download (old model kept as yolov7_tiny_6cls.bak)"); return; }
   if (!readBack(tmp, rbLen, rbCrc) || rbLen != dlLen || rbCrc != dlCrc) {
-    Serial.print("[SD] RESULT FAIL: read-back mismatch len="); Serial.print(rbLen); Serial.print(" crc="); Serial.println(rbCrc, HEX);
-    return;
+    Serial.print("[SD] read-back len="); Serial.print(rbLen); Serial.print(" crc="); Serial.println(rbCrc, HEX);
+    result("FAIL", "read-back mismatch"); return;
   }
-  if (fs.exists(fin)) { Serial.println("[SD] RESULT FAIL: destination appeared; preserved"); return; }
-  if (!fs.rename(tmp, fin)) { Serial.println("[SD] RESULT FAIL: rename"); return; }
-  if (!readBack(fin, rbLen, rbCrc) || rbLen != NEW_LEN || rbCrc != NEW_CRC) { Serial.println("[SD] RESULT FAIL: final file missing or differs"); return; }
-  printFile("RESULT OK installed", fin, rbLen, rbCrc);
+  if (fs.exists(fin)) { result("FAIL", "destination appeared; preserved"); return; }
+  if (!fs.rename(tmp, fin)) { result("FAIL", "rename"); return; }
+  if (!readBack(fin, rbLen, rbCrc) || rbLen != NEW_LEN || rbCrc != NEW_CRC) { result("FAIL", "final file missing or differs"); return; }
+  printFile("RESULT OK installed", fin, rbLen, rbCrc); result("OK", "installed", rbCrc);
 #endif
 }
 
