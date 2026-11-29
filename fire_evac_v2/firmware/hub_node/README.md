@@ -51,7 +51,8 @@
 
 11-26 **FW 2.8**（只到編譯通過，還沒上板）：防卡死。① 硬體看門狗 10 秒（`WDT.h`，`setup()` 結束才啟動，`loop()` 每圈 refresh，OTA 下載時 loop 照跑也照 refresh）；② 所有 POST 改走 `hub_net.c`（直接用 lwIP socket：connect／送出／收回覆共用一個時限，偵測回報 1.5 秒、快照 2 秒，超時就關 socket 丟掉這次）——SDK 的 `WiFiClient` connect 沒有逾時、送出逾時 30 秒，是 11-26 三台卡死的原因；③ 快照最多每 2 秒一張（`SNAP_MS` 500→2000），中控台鏡頭牆「即時更新」預設不勾。
 11-26 **FW 2.9**（只到編譯通過，還沒上板）：每台鏡頭可個別調 ISP、不用重燒。`devices.json` 每台可選填 `isp`（`awb` 0 手動／1 自動、`red`／`blue` 白平衡增益 256–2047（只在 awb=0 有效，伺服器會自動補 awb=0）、`sat`／`con` 0–100、`bri` −64～64、`gray` 0/1；鍵名照 SDK `CameraSetting`，SDK 沒有可設定的色溫），中控台「裝置配置」的「鏡頭調整」欄填 `sat=30 red=400` 按 Enter 即存。偵測回覆帶 `"isp":{…},"ispv":n`（ispv＝內容的檢查碼，0＝預設，放最後，回覆被截斷就不套用）；板子只在 ispv 變了才 `reset()` 回 SDK 預設再套用，序列埠印 `[ISP] v… sat=30 …`。ISP 是整顆感測器的設定，NN 看到的畫面也會跟著變。
-11-29 **FW 2.10**（只到編譯通過，還沒上板）：給 v6 七類模型用，程式只改版本號。類別數不用設：SDK `yolo_postprocess`（`libarduino.a` 的 `model_yolo.c`，反組譯確認）執行時用「輸出通道數 ÷ 3 − 5」算，36 通道就是 7 類，也沒有類別上限。換模型只要換 SD 卡上的 `NN_MDL/yolov7_tiny.nb`（用 `sd_model_writer` v3，舊檔改名成 `yolov7_tiny_6cls.bak`）。ota.bin 2,576,388 bytes，SHA-256 `511db644…ffe50d2`。
+11-29 **FW 2.10**：給 v6 七類模型用，程式只改版本號。類別數不用設：SDK `yolo_postprocess`（`libarduino.a` 的 `model_yolo.c`，反組譯確認）執行時用「輸出通道數 ÷ 3 − 5」算，36 通道就是 7 類，也沒有類別上限。換模型只要換 SD 卡上的 `NN_MDL/yolov7_tiny.nb`（用 `sd_model_writer` v3，舊檔改名成 `yolov7_tiny_6cls.bak`）。ota.bin 2,576,388 bytes，SHA-256 `511db644…ffe50d2`。
+11-29 **FW 2.10 上板**：405B／436B／33C1／0280 的 SD 換成 v6（舊檔改名 `NN_MDL/yolov7_tiny_6cls.bak`），全部 OTA 到 2.10 後在線，0280 有出現類別 6。**OTA 注意**：映像表頭位移 724 是建置時間戳，開機時選時間比較新的那份；要推的映像必須比板上那份晚建（例如先推寫入工具、再推 hub_node 時，hub_node 要重新建置），否則下載成功、重開後卻還是舊程式。
 
 ## 1. 路口編號
 
