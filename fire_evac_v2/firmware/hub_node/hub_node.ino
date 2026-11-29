@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.9";                 // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.10";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -299,7 +299,9 @@ void setup() {
   Camera.configVideoChannel(CH_NN, configNN);
   Camera.videoInit();
   ObjDet.configVideo(configNN);
-  // DEFAULT_YOLOV7TINY on purpose: the SDK copy variants/common_nn_models/yolov7_tiny.nb is our 6-class model.
+  // DEFAULT_YOLOV7TINY on purpose: the SDK copy variants/common_nn_models/yolov7_tiny.nb is our own model (flash build).
+  // Class count: nothing to set. The SDK yolo_postprocess (libarduino.a, model_yolo.c) computes it at run time as
+  // output channels / 3 - 5, so a 7-class model (36 channels) just works; FW 2.10 = first build for the v6 7-class model.
   // Keep this the ONLY model line: the SDK's ino_validation scans the text (#if branches and comments too) and wants
   // the default model for a flash build but no default model at all for an SD (= OTA) build. The OTA build therefore
   // goes through tools/build_hub_node.py, which writes a copy of this sketch with this one line switched to the
