@@ -1,4 +1,3 @@
-// 已知問題：HTTP Content-Length 解析得到 0，下載會失敗；目前改用讀卡機把模型放進 SD 卡
 // 不用讀卡機：板子透過 Wi-Fi 從筆電下載模型，寫進自己 SD 卡的 NN_MDL/yolov7_tiny.nb，再讀回來核對。
 // 筆電端：在放模型的資料夾執行  python -m http.server 3001
 // 板子流程：連熱點 → 掛載 SD 卡（印容量）→ 下載到 .tmp → 讀回算 CRC32 → 改名成正式檔名 → 印出大小與 CRC32。
@@ -8,8 +7,10 @@
 #include "AmebaFatFS.h"
 #include "OTA.h"
 #include "secrets.h"
+#include "sd_net.h"
+#include <stdlib.h>
 
-#define FW_TAG "sd_model_writer v1"
+#define FW_TAG "sd_model_writer v2"
 #define MODEL_HOST OTA_SERVER_IP        // 筆電熱點 IP
 #define MODEL_PORT 3001
 #define MODEL_URL "/yolov7_tiny.nb"
@@ -31,48 +32,46 @@ uint32_t crc32Update(uint32_t c, const uint8_t *p, size_t n) {
 }
 
 bool download(const char *path, long &gotLen, uint32_t &crc) {
-  WiFiClient cl;
-  if (!cl.connect(MODEL_HOST, MODEL_PORT)) { Serial.println("[SD] connect to laptop failed"); return false; }
-  cl.print(String("GET ") + MODEL_URL + " HTTP/1.0\r\nHost: " + MODEL_HOST + "\r\n\r\n");
-  // 讀標頭
-  long contentLen = -1;
-  String line;
+  int sock = sd_open(MODEL_HOST, MODEL_PORT, MODEL_URL);
+  if (sock < 0) { Serial.println("[SD] connect/request failed"); return false; }
+  char line[256]; int used = 0; long contentLen = -1; bool statusOk = false, headerDone = false;
   unsigned long t0 = millis();
   while (millis() - t0 < 10000) {
-    if (!cl.available()) { delay(2); continue; }
-    char ch = cl.read();
+    char ch; if (sd_read(sock, &ch, 1) != 1) break;
     if (ch == '\n') {
-      line.trim();
-      if (line.length() == 0) break;
-      if (line.startsWith("Content-Length:") || line.startsWith("content-length:")) contentLen = line.substring(15).toInt();
-      if (line.startsWith("HTTP/") && line.indexOf(" 200") < 0) { Serial.print("[SD] HTTP error: "); Serial.println(line); return false; }
-      line = "";
-    } else line += ch;
+      line[used] = 0;
+      if (used == 0) { headerDone = true; break; }
+      if (!strncmp(line, "HTTP/", 5)) statusOk = strstr(line, " 200 ") != NULL;
+      if (!strncasecmp(line, "Content-Length:", 15)) contentLen = strtol(line + 15, NULL, 10);
+      used = 0;
+    } else if (ch != '\r') {
+      if (used >= (int)sizeof(line)-1) break;
+      line[used++] = ch;
+    }
   }
   Serial.print("[SD] Content-Length="); Serial.println(contentLen);
-  if (contentLen <= 0) return false;
+  if (!headerDone || !statusOk || contentLen != 4544192L) { sd_close(sock); return false; }
   fs.remove(path);
   File f = fs.open(path);
-  if (!f) { Serial.println("[SD] open for write failed"); return false; }
+  if (!f) { Serial.println("[SD] open for write failed"); sd_close(sock); return false; }
   gotLen = 0; crc = 0;
   t0 = millis();
   unsigned long lastByte = millis(), lastPrint = 0;
   while (gotLen < contentLen && millis() - lastByte < 15000) {
-    int n = cl.available();
-    if (n <= 0) { delay(1); continue; }
-    if (n > (int)sizeof(buf)) n = sizeof(buf);
-    n = cl.read(buf, n);
-    if (n <= 0) continue;
-    f.write(buf, n);
+    int want = contentLen - gotLen;
+    if (want > (int)sizeof(buf)) want = sizeof(buf);
+    int n = sd_read(sock, buf, want);
+    if (n <= 0) break;
+    if (f.write(buf, n) != (size_t)n) { Serial.println("[SD] short write"); break; }
     crc = crc32Update(crc, buf, n);
     gotLen += n;
     lastByte = millis();
     if (millis() - lastPrint > 2000) { lastPrint = millis(); Serial.print("[SD] "); Serial.print(gotLen * 100 / contentLen); Serial.println("%"); }
   }
   f.close();
-  cl.stop();
+  sd_close(sock);
   Serial.print("[SD] downloaded "); Serial.print(gotLen); Serial.print(" bytes in "); Serial.print(millis() - t0); Serial.println(" ms");
-  return gotLen == contentLen;
+  return gotLen == contentLen && crc == 0x4E1E4AD7u;
 }
 
 bool readBack(const char *path, long &len, uint32_t &crc) {
@@ -105,14 +104,20 @@ void setup() {
   if (!fs.exists(dir)) fs.mkdir(dir);
 
   long dlLen = 0, rbLen = 0; uint32_t dlCrc = 0, rbCrc = 0;
+  if (fs.exists(fin)) {
+    if (readBack(fin, rbLen, rbCrc) && rbLen == 4544192L && rbCrc == 0x4E1E4AD7u)
+      Serial.println("[SD] RESULT OK: existing model verified");
+    else Serial.println("[SD] RESULT FAIL: existing model differs; preserved");
+    return;
+  }
   if (!download(tmp, dlLen, dlCrc)) { Serial.println("[SD] RESULT FAIL: download"); return; }
   if (!readBack(tmp, rbLen, rbCrc) || rbLen != dlLen || rbCrc != dlCrc) {
     Serial.print("[SD] RESULT FAIL: read-back mismatch len="); Serial.print(rbLen); Serial.print(" crc="); Serial.println(rbCrc, HEX);
     return;
   }
-  fs.remove(fin);
-  fs.rename(tmp, fin);
-  if (!readBack(fin, rbLen, rbCrc)) { Serial.println("[SD] RESULT FAIL: final file missing"); return; }
+  if (fs.exists(fin)) { Serial.println("[SD] RESULT FAIL: destination appeared; preserved"); return; }
+  if (!fs.rename(tmp, fin)) { Serial.println("[SD] RESULT FAIL: rename"); return; }
+  if (!readBack(fin, rbLen, rbCrc) || rbLen != dlLen || rbCrc != dlCrc) { Serial.println("[SD] RESULT FAIL: final file missing"); return; }
   Serial.print("[SD] RESULT OK "); Serial.print(fin); Serial.print(" size="); Serial.print(rbLen);
   Serial.print(" crc32="); Serial.println(rbCrc, HEX);
 }
