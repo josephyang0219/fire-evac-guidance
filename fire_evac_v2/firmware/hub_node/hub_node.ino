@@ -5,7 +5,7 @@
   The laptop server keeps a table  MAC -> position (1N 1W 1S 1E 2N 2W 2S 2E)  that you edit in the console
   (開發者控制台 → 裝置配置). Swapping boards around = change the dropdown, no re-flashing.
 
-  Every ~200 ms:  POST /api/dev/<MAC>/detections   {"seq","fps","fw","dets":[[cls,cx,cy,w,h,conf],...]}
+  Every 1 s (FW 2.11; 2.6-2.10 every 200 ms):  POST /api/dev/<MAC>/detections   {"seq","fps","fw","dets":[[cls,cx,cy,w,h,conf],...]}
   Server answers: {"leds":["E","S"],"junctions":[{"id":"J(-1,1)","dir":"S"},...9 items],"slot":"1N","node":"N","blink":0,"snap":0}
     slot/node  position assigned in the console ("" = not assigned yet -> displays show "waiting")
     junctions  1F: one direction per junction J(i,j) at (i*99, j*99) mm, dir = N/S/E/W/UP/DOWN/X
@@ -38,7 +38,7 @@
 */
 #include "WiFi.h"
 #include "sys_api.h"                    // sys_reset(): Wi-Fi watchdog reboot
-#include "WDT.h"                        // FW 2.8: hardware watchdog (SDK example Watchdog/SimpleWDT)
+#include "WDT.h"                        // FW 2.8: hardware watchdog (wdt_api.h); FW 2.11: AON watchdog, see wdtUse()
 #include "hub_net.h"                    // FW 2.8: HTTP POST with a hard time limit (hub_net.c)
 #include "StreamIO.h"
 #include "VideoStream.h"
@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.10";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.11";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -117,22 +117,103 @@ const SlotOled OLED_MAP[] = {
   {"2W", OLED("J2(-1,0)",  Bus::Wire1, 0x3C,             E)},
 };
 const int N_MAP = sizeof(OLED_MAP) / sizeof(SlotOled);
-const unsigned long LINK_TIMEOUT_MS = 3000;   // no reply this long -> displays go dark (no stale arrow)
+const unsigned long LINK_TIMEOUT_MS = 5000;   // no reply this long -> displays go dark (no stale arrow); 2.11: was 3 s at
+                                              // 5 reports/s, now 5 s at 1/s (same as the server's 5 s "online" window)
 // Wi-Fi watchdog (FW 2.5, 2026-11-25): two boards dropped off the hotspot and never came back -- setup() was the only
 // place that joined Wi-Fi. Now: Wi-Fi down -> rejoin (at most every 5 s); still no server reply after REBOOT_MS -> reboot,
 // which also restarts the OTA threads and the camera cleanly. Never while an OTA download is running (otaInLoop()).
 const unsigned long WIFI_RETRY_MS = 5000;
 const unsigned long REBOOT_MS = 60000;
 unsigned long lastWifiTry = 0;
-const unsigned long POST_MS = 200;     // detections: 5 per second whether or not the console preview is open
+const unsigned long POST_MS = 1000;    // detections: 1 per second (FW 2.11; 2.6-2.10: 200 ms = 5/s, 8 boards = 40 POST/s on
+                                       // one hotspot, suspected of overloading Wi-Fi / lwIP when 333A and 33C1 hung on 11-29)
 const unsigned long SNAP_MS = 2000;    // FW 2.8: preview snapshots at most one every 2 s (was 500 ms)
 // FW 2.8 (2026-11-26): with the camera wall open three of four boards froze for good -- loop() sat in a blocking
 // client.write() of a snapshot (SDK send timeout 30 s, connect has none), so the 60 s reboot below never ran.
 // Now every POST has one hard time limit (hub_net.c) and a hardware watchdog resets the board if loop() stops.
 const uint32_t POST_BUDGET_MS = 1500;  // detections / node info: connect + send + reply
 const uint32_t SNAP_BUDGET_MS = 2000;  // one JPEG (~15 KB): give up and drop this frame after 2 s
-const uint32_t WDT_MS = 10000;         // hardware watchdog: no wdt.refresh() for 10 s -> reset
-WDT wdt(0);                            // 0 = normal watchdog (not the always-on one), default action = reset
+const uint32_t WDT_MS = 10000;         // hardware watchdog: no wdtRefresh() for 10 s -> reset
+// FW 2.11 (2026-11-29): 2.8-2.10 used WDT wdt(0), the normal ("vendor") watchdog, and two boards still hung for good
+// (333A, 33C1: no reports, no serial output, no reset). Now the always-on (AON) watchdog by default: HUB_WDT_AON 0 builds
+// the old behaviour. The SDK's WDT class only wraps wdt_api (watchdog_init_arduino(ms, aon) / start / refresh / stop,
+// liboutsrc.a wdt_api.c), so this sketch calls those directly and can switch at run time for the serial test below.
+#ifndef HUB_WDT_AON
+#define HUB_WDT_AON 1
+#endif
+int wdtAon = -1;                       // watchdog in use: 0 normal, 1 AON, -1 not started yet
+void wdtRefresh() { if (wdtAon >= 0) watchdog_refresh(); }
+const uint32_t WDT_BOOT_MS = 30000;    // FW 2.11: during setup() (Wi-Fi join ~7 s per try, camera + SD model ~2 s)
+void wdtUse(int aon, uint32_t ms = WDT_MS) {
+  if (wdtAon >= 0) watchdog_stop();    // stops the one that runs now (wdt_api remembers which)
+  watchdog_init_arduino(ms, aon);
+  watchdog_start();
+  wdtAon = aon;
+  Serial.print("watchdog on ("); Serial.print(ms / 1000); Serial.print(" s, "); Serial.print(aon ? "AON" : "normal"); Serial.println(")");
+}
+// AON boot reason register (rtl8735b_aon_type.h AON_REG_AON_BOOT_REASON, 0x40009104): bit0 = reset by the normal
+// (vendor) watchdog, bit1 = reset by the AON watchdog, both write-1-to-clear. Printed and cleared at boot.
+volatile uint32_t* const AON_BOOT_REASON = (volatile uint32_t*)0x40009104;
+uint32_t bootReason = 0;
+volatile const char* loopAt = "setup";   // FW 2.11: last step loop() reached (stallTask)
+volatile uint32_t loopBeat = 0;
+#define AT(x) (loopAt = (x))
+// Serial test commands (115200, one per line), to prove the watchdog resets a stuck loop():
+//   wdt0 / wdt1   switch to the normal / AON watchdog      hang N   loop() sleeps N s in delay() without refreshing
+//   spin N        loop() busy-waits N s (other tasks run)   lock     interrupts off + endless loop (hard lock)
+//   wdtinfo       which watchdog, uptime, boot reason
+void testCmd(String c) {
+  c.trim();
+  int n = c.indexOf(' ') > 0 ? c.substring(c.indexOf(' ') + 1).toInt() : 15;
+  if (c == "wdt0" || c == "wdt1") { wdtUse(c == "wdt1"); return; }
+  if (c == "wdtinfo") {
+    Serial.print("[TEST] wdt="); Serial.print(wdtAon); Serial.print(" up="); Serial.print(millis() / 1000);
+    Serial.print(" s boot reason 0x"); Serial.println(bootReason, HEX); return;
+  }
+  if (c.startsWith("hang") || c.startsWith("spin")) {
+    bool spin = c.startsWith("spin");
+    Serial.print("[TEST] "); Serial.print(spin ? "spin " : "hang "); Serial.print(n); Serial.print(" s, wdt=");
+    Serial.println(wdtAon ? "AON" : "normal");
+    unsigned long t0 = millis();
+    for (int s = 1; s <= n; s++) {
+      if (spin) while (millis() - t0 < (unsigned long)s * 1000) { }
+      else delay(1000);
+      Serial.print("[TEST] stuck "); Serial.print(s); Serial.println(" s");
+    }
+    Serial.println("[TEST] still alive: the watchdog did NOT reset"); return;
+  }
+  if (c == "lock") {
+    Serial.print("[TEST] lock: interrupts off, wdt="); Serial.println(wdtAon ? "AON" : "normal");
+    delay(50);
+    __disable_irq();
+    while (1) { }
+  }
+}
+// FW 2.11: stall reporter. loop() marks where it is (AT("...")); a separate higher-priority task prints that mark when
+// loop() has not come round for 5 s and again at 8 s, i.e. just before the 10 s watchdog reset, so the serial log
+// (tools/com_logger.ps1) keeps the step that hung. 2026-11-29: right after watchdog resets, 405B stalled in loop()
+// several times in a row and was reset each time -- this finds out where.
+void stallTask(void*) {
+  uint32_t reported = 0;
+  for (;;) {
+    vTaskDelay(500 / portTICK_PERIOD_MS);
+    uint32_t beat = loopBeat, idle = millis() - beat;
+    if (!beat || idle < 5000) { reported = 0; continue; }
+    if (reported < 1 || (reported < 2 && idle >= 8000)) {
+      reported++;
+      Serial.print("[STALL] loop() stuck "); Serial.print(idle / 1000); Serial.print(" s at "); Serial.print((const char*)loopAt);
+      Serial.print(", up "); Serial.print(millis() / 1000); Serial.println(" s");
+    }
+  }
+}
+void serialCmd() {
+  static String line;
+  while (Serial.available()) {
+    char ch = Serial.read();
+    if (ch == '\n' || ch == '\r') { if (line.length()) { AT("test command"); testCmd(line); } line = ""; }
+    else if (line.length() < 24) line += ch;
+  }
+}
 unsigned long lastPost = 0;
 
 #define MAX_OWN 4
@@ -285,10 +366,16 @@ void sendNodeInfo() {
 
 void setup() {
   Serial.begin(115200);
+  bootReason = *AON_BOOT_REASON;
+  *AON_BOOT_REASON = bootReason | 0x3;                 // clear both watchdog flags (W1C), keep the other bits
+  Serial.print("FW "); Serial.print(FW); Serial.print(", boot reason 0x"); Serial.print(bootReason, HEX);
+  Serial.println((bootReason & 2) ? " = AON watchdog reset" : (bootReason & 1) ? " = normal watchdog reset" : "");
+  wdtUse(HUB_WDT_AON, WDT_BOOT_MS);                    // FW 2.11: from the start, so a hang in setup() also resets
   oled.setBusPins(Bus::Wire0, CORNER_SDA_PIN, CORNER_SCL_PIN);   // all software I2C (default; HAL is off)
   oled.setBusPins(Bus::Wire1, ARM_SDA_PIN, ARM_SCL_PIN);
   oled.setBusPins(Bus::Soft, SOFT_SDA_PIN, SOFT_SCL_PIN);
-  while (WiFi.begin((char*)SSID, (char*)PASS) != WL_CONNECTED) delay(1000);
+  while (WiFi.begin((char*)SSID, (char*)PASS) != WL_CONNECTED) { wdtRefresh(); delay(1000); }   // hotspot away: keep waiting
+  wdtRefresh();
   byte mac[6]; WiFi.macAddress(mac);
   sprintf(macStr, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   Serial.print("MAC "); Serial.println(macStr);      // also shown in the console
@@ -314,48 +401,50 @@ void setup() {
   videoStreamerNN.begin();
   Camera.channelBegin(CH_JPG);
   Camera.channelBegin(CH_NN);
-  // started only now: Wi-Fi join above waits as long as the hotspot is away, and camera / model start-up time is not
-  // bounded by us. From here on loop() refreshes it every pass (also during an OTA download: the SDK threads do the
-  // download, loop() keeps running every 100 ms; a reset mid-download just boots the old image again).
-  wdt.init(WDT_MS);
-  wdt.start();
-  Serial.println("watchdog on (10 s)");
+  // 2.8-2.10 started the watchdog only here, so a hang in camera / SD / model start-up was never reset. Now 30 s from
+  // the top of setup(), 10 s from here on: loop() refreshes it every pass (also during an OTA download: the SDK threads
+  // do the download, loop() keeps running every 100 ms; a reset mid-download just boots the old image again).
+  wdtUse(HUB_WDT_AON);
+  loopBeat = millis();
+  xTaskCreate(stallTask, "stall", 1024, NULL, configMAX_PRIORITIES - 2, NULL);
 }
 
 void loop() {
-  wdt.refresh();                        // FW 2.8: loop() stuck for WDT_MS -> hardware reset
+  wdtRefresh();                         // FW 2.8: loop() stuck for WDT_MS -> hardware reset
+  loopBeat = millis(); AT("loop top");
+  serialCmd();                          // FW 2.11: watchdog test commands (testCmd)
 #ifdef Arduino_OTA_MODE
-  if (otaInLoop()) { delay(100); return; }    // updating: banner stays, no detections, Wi-Fi left to the download
-  sendNodeInfo();
+  AT("otaInLoop"); if (otaInLoop()) { delay(100); return; }    // updating: banner stays, no detections, Wi-Fi left to the download
+  AT("sendNodeInfo"); sendNodeInfo();
 #endif
-  if (millis() - lastPost < POST_MS) { delay(10); return; }                    // FW 2.6: reports at a fixed ~5 per second
+  if (millis() - lastPost < POST_MS) { delay(10); return; }                    // FW 2.6: reports at a fixed rate (POST_MS)
   lastPost = millis();
-  std::vector<ObjectDetectionResult> res = ObjDet.getResult();
+  AT("ObjDet.getResult"); std::vector<ObjectDetectionResult> res = ObjDet.getResult();
   // rssi = Wi-Fi signal (dBm), up = seconds since boot: the console shows both, so weak signal / reboots / power loss can be told apart
-  String body = String("{\"seq\":") + (++seq) + ",\"fps\":5,\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"dets\":[";
+  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"dets\":[";
   for (size_t i = 0; i < res.size(); i++) {
     ObjectDetectionResult r = res[i];
     float cx = (r.xMin() + r.xMax()) / 2, cy = (r.yMin() + r.yMax()) / 2, w = r.xMax() - r.xMin(), h = r.yMax() - r.yMin();
     body += String(i ? "," : "") + "[" + r.type() + "," + String(cx, 4) + "," + String(cy, 4) + "," + String(w, 4) + "," + String(h, 4) + "," + String(r.score() / 100.0, 3) + "]";
   }
   body += "]}";
-  String resp = httpPost(String("/api/dev/") + macStr + "/detections", "application/json", (const uint8_t*)body.c_str(), body.length());
+  AT("POST detections"); String resp = httpPost(String("/api/dev/") + macStr + "/detections", "application/json", (const uint8_t*)body.c_str(), body.length());
 
   Sign before[MAX_OWN];
   for (int k = 0; k < N_OWN; k++) before[k] = oled.sign(k);
   if (resp.indexOf("\"slot\":") >= 0) {
     String slot = jStr(resp, "slot");
-    if (slot != mySlot) defineSlot(slot);
+    AT("defineSlot"); if (slot != mySlot) defineSlot(slot);
     if (!slot.length()) oled.setAll(Sign::Off);                                   // not assigned yet: dark
-    int n = slot.length() ? oled.applyJson(resp.c_str()) : 0;                    // picks out our junction id(s)
+    AT("applyJson"); int n = slot.length() ? oled.applyJson(resp.c_str()) : 0;                    // picks out our junction id(s)
     if (!slot.length() || n >= N_OWN) { lastReply = millis(); linkLost = false; } // a cut-off reply doesn't count
     bool blink = jInt(resp, "blink");                                            // "閃燈": current sign blinks
     for (int k = 0; k < N_OWN; k++) oled.setIndex(k, blink && oled.sign(k) == Sign::Off ? Sign::Blocked : oled.sign(k), blink);
     snapOn = jInt(resp, "snap");
-    if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
+    AT("applyIsp"); if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
     if (snapOn && millis() - lastSnap > SNAP_MS) {                                // snapshot only when the console asks
-      uint32_t addr = 0, len = 0; Camera.getImage(CH_JPG, &addr, &len);
-      if (len) { wdt.refresh(); httpPost(String("/api/dev/") + macStr + "/frame", "image/jpeg", (const uint8_t*)addr, len, SNAP_BUDGET_MS); }
+      AT("Camera.getImage"); uint32_t addr = 0, len = 0; Camera.getImage(CH_JPG, &addr, &len);
+      AT("POST frame"); if (len) { wdtRefresh(); httpPost(String("/api/dev/") + macStr + "/frame", "image/jpeg", (const uint8_t*)addr, len, SNAP_BUDGET_MS); }
       lastSnap = millis();
     }
   }
@@ -363,16 +452,16 @@ void loop() {
   if (WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > WIFI_RETRY_MS) {    // dropped off the hotspot: rejoin
     lastWifiTry = millis();
     Serial.println("wifi lost, rejoining");
-    wdt.refresh();                      // WiFi.begin() blocks while it tries; longer than WDT_MS = reset, which also rejoins
-    WiFi.begin((char*)SSID, (char*)PASS);
+    wdtRefresh();                       // WiFi.begin() blocks while it tries; longer than WDT_MS = reset, which also rejoins
+    AT("WiFi.begin (rejoin)"); WiFi.begin((char*)SSID, (char*)PASS);
   }
   if (millis() - lastReply > REBOOT_MS) {                                        // a minute without the server: start over
     Serial.println("no server reply for 60 s, rebooting");
     delay(200);
     sys_reset();
   }
-  logChanges(before);
-  oled.update();
-  delay(20);                            // FW 2.6: pacing is POST_MS / SNAP_MS above (2.5 ran 30 ms loops with the preview open
+  AT("logChanges"); logChanges(before);
+  AT("oled.update"); oled.update();
+  AT("delay"); delay(20);                            // FW 2.6: pacing is POST_MS / SNAP_MS above (2.5 ran 30 ms loops with the preview open
                                         // and posted every loop, 15-22 reports/s per board, and the server fell behind)
 }

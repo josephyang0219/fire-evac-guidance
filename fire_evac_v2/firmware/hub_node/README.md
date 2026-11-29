@@ -54,6 +54,8 @@
 11-29 **FW 2.10**：給 v6 七類模型用，程式只改版本號。類別數不用設：SDK `yolo_postprocess`（`libarduino.a` 的 `model_yolo.c`，反組譯確認）執行時用「輸出通道數 ÷ 3 − 5」算，36 通道就是 7 類，也沒有類別上限。換模型只要換 SD 卡上的 `NN_MDL/yolov7_tiny.nb`（用 `sd_model_writer` v3，舊檔改名成 `yolov7_tiny_6cls.bak`）。ota.bin 2,576,388 bytes，SHA-256 `511db644…ffe50d2`。
 11-29 **FW 2.10 上板**：405B／436B／33C1／0280 的 SD 換成 v6（舊檔改名 `NN_MDL/yolov7_tiny_6cls.bak`），全部 OTA 到 2.10 後在線，0280 有出現類別 6。**OTA 注意**：映像表頭位移 724 是建置時間戳，開機時選時間比較新的那份；要推的映像必須比板上那份晚建（例如先推寫入工具、再推 hub_node 時，hub_node 要重新建置），否則下載成功、重開後卻還是舊程式。
 
+11-29 **FW 2.11**（6 台已 OTA 上板：1N／1E／1S／2N／2E／2W；333A、33C1 當死中，要先按 RST）。① **看門狗改用 AON**（`HUB_WDT_AON 1`，0 = 舊的一般看門狗），而且從 `setup()` 一開始就啟動（30 秒，進 `loop()` 前改 10 秒）；2.8–2.10 到 `setup()` 結束才啟動。405B 實測：一般與 AON 看門狗在 `hang`（delay 不餵狗）／`spin`（忙等）／`lock`（關中斷死迴圈）三種卡法都會在 9–10 秒重開，開機原因分別是 0x1／0x2，所以 2.10 的看門狗本身沒壞。② **開機印重開原因**（AON 暫存器 0x40009104：bit0 一般看門狗、bit1 AON 看門狗，印完清掉）。上 2.11 時 405B／0280／404B／43C8 的 bit0 都是 1：2.10 期間都被一般看門狗重開過，只是沒人發現。OTA 重開本身不會設這個 bit（實測 0x0）。③ **卡住點回報**：`loop()` 停 5 秒、8 秒時，另一個工作會印 `[STALL] loop() stuck N s at <步驟>`。405B 在看門狗重開後，曾連續幾次 loop 只跑一輪就停住被重開，卡在哪一步要等下次出現。④ **偵測回報改每秒 1 次**（`POST_MS` 1000，`"fps"` 跟著改；8 台原本每秒共 40 筆 POST，懷疑壓垮熱點或 lwIP）。`LINK_TIMEOUT_MS` 3→5 秒，和伺服器的 5 秒上線窗一樣；伺服器只用最新一筆、上線看 5 秒窗，不用改。代價：OLED 方向最慢約 1 秒才更新（原本約 0.2 秒）。⑤ 序列埠測試指令 `wdt0`／`wdt1`／`hang N`／`spin N`／`lock`／`wdtinfo`（見 §4 序列埠）。所有 COM 埠的記錄工具：`fire_evac_v2/tools/com_logger.ps1 -Start`（背景常駐，每行加時間戳，`-Last` 看最後幾行）。**還沒證實**：當死的那兩台（沒有序列埠輸出、ping 不通、2.10 的看門狗沒有重開）能不能被 AON 救回來，要等下次發生、看記錄工具抓到的最後一行。
+
 ## 1. 路口編號
 
 1F 井字型共 9 個路口，座標是 (i·99, j·99) mm，i、j 都是 −1、0、1。編號寫成 `J(i,j)`，例如 `J(-1,1)`：
@@ -97,7 +99,7 @@
 
 ## 3. HTTP
 
-### 板子回報偵測（每約 200 ms）
+### 板子回報偵測（FW 2.11 起每秒 1 次；2.6–2.10 每約 200 ms）
 
 `POST /api/dev/<MAC>/detections`，body 跟以前一樣：`{"seq","fps","fw","dets":[[cls,cx,cy,w,h,conf],...]}`
 
@@ -119,7 +121,7 @@
 | `leds` | **舊**，保留做相容：依舊版 `HUB_LEDS` 表，列出這個位置那 2～3 個路口的方向。新韌體不用，之後會移除 |
 | `slot` / `node` | 中控台指派的位置（`1N`…`2E`），`""` 表示還沒指派 |
 | `blink` | 1 = 中控台按了「閃燈」 |
-| `snap` | 1 = 中控台開著預覽：最多每 2 秒上傳一張 JPEG 到 `/api/dev/<MAC>/frame`（FW 2.8；整張 2 秒內送不完就放棄這張），偵測回報固定約每 200 ms。伺服器收到一次預覽要求會讓這個值維持 15 秒，網頁約每 5 秒重要一次 |
+| `snap` | 1 = 中控台開著預覽：最多每 2 秒上傳一張 JPEG 到 `/api/dev/<MAC>/frame`（FW 2.8；整張 2 秒內送不完就放棄這張），偵測回報固定每秒 1 次（2.10 以前約每 200 ms）。伺服器收到一次預覽要求會讓這個值維持 15 秒，網頁約每 5 秒重要一次 |
 
 舊的 `POST /api/hub/<hub>/detections`、`GET /api/hub/<hub>/leds` 回應裡也會多帶 `junctions`。
 
@@ -179,7 +181,14 @@ const SlotConfig SLOTS[] = {OLED("J(0,0)", 0x3C)};                           // 
 slot 1E, OLEDs 1/1
 [OLED J(1,1)] -> W
 link lost
+FW 2.11, boot reason 0x2 = AON watchdog reset      ← 開機第一行（0x1 = 一般看門狗、0x2 = AON 看門狗，印完清掉）
+watchdog on (30 s, AON)                             ← setup() 一開始；進 loop() 前改成 10 s
+[STALL] loop() stuck 5 s at POST detections, up 183 s   ← loop() 停 5 秒、8 秒各印一次，接著看門狗重開
 ```
+
+FW 2.11 測試指令（序列埠送一行）：`wdt0`／`wdt1` 切一般／AON 看門狗，`hang N`（loop 裡 `delay` N 秒不餵狗）、
+`spin N`（忙等 N 秒）、`lock`（關中斷死迴圈），`wdtinfo`。開著 `tools/com_logger.ps1` 時，把指令寫進
+`%LOCALAPPDATA%\fire_evac_comlog\send\COMx.txt` 就會送出。
 
 H5/H6/H7 會印 `H6 OLED online 2/2`、`[OLED 0x3D J(0,1)] -> E`、`link ok` 或 `link lost -> dark`。
 
