@@ -70,6 +70,160 @@ try:
         DEV[mac] = dict(name=d.get("name", mac[-4:]), slot=d.get("slot"), isp=isp_clean(d.get("isp") or {}), last=0, fps=0, fw="", ip="", lum=None)
 except Exception:
     pass
+# ---------- hotspot list (FW 2.20, 2026-12-02) ----------
+# Up to 3 hotspots, kept in app/hotspots.json (NOT in git: .git/info/exclude; it holds the passwords). The boards get the
+# list in the detections reply: "wifiv" = checksum of the list as sent, "wifi" = [["ssid","pass","host"],...] only while a
+# board reports another wifiv (so passwords go out once per change), "wgo" = switch counter. The list goes out with the
+# hotspot "in use" first; a board saves it to flash and on a new wgo rejoins entry 1. host = the laptop's address on that
+# hotspot ("" = the gateway = the laptop itself when it hosts the hotspot, e.g. the Windows hotspot 192.168.137.1).
+# Passwords never go into the state broadcast, the log or git: the console only sees has_pass.
+HOT_FILE = os.path.join(HERE, "hotspots.json")
+SECRETS_H = os.path.join(HERE, "..", "firmware", "hub_node", "secrets.h")
+HOT_MAX = 3
+HOT = dict(list=[], use=0, go=0)
+_IPV4 = re.compile(r"^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$")
+
+
+def hot_seed():
+    """first run: entry 1 = what the boards were compiled with (secrets.h on this laptop)"""
+    try:
+        t = open(SECRETS_H, encoding="utf-8").read()
+        g = lambda k: (re.search(r'#define\s+' + k + r'\s+"([^"]*)"', t) or [None, ""])[1]
+        if g("WIFI_SSID"):
+            return [dict(ssid=g("WIFI_SSID"), pass_=g("WIFI_PASS"), host=g("EVAC_SERVER_IP"))]
+    except Exception:
+        pass
+    return []
+
+
+def hot_load():
+    try:
+        h = json.load(open(HOT_FILE, encoding="utf-8"))
+        HOT.update(list=[dict(ssid=e["ssid"], pass_=e.get("pass", ""), host=e.get("host", "")) for e in h.get("list", [])][:HOT_MAX],
+                   use=int(h.get("use", 0)), go=int(h.get("go", 0)))
+    except FileNotFoundError:
+        HOT["list"] = hot_seed()
+        if HOT["list"]:
+            hot_save()
+    except Exception as e:
+        print("hotspots.json unreadable:", type(e).__name__)
+    if not 0 <= HOT["use"] < len(HOT["list"]):
+        HOT["use"] = 0
+
+
+def hot_save():
+    json.dump(dict(list=[dict(ssid=e["ssid"], **{"pass": e["pass_"]}, host=e["host"]) for e in HOT["list"]], use=HOT["use"], go=HOT["go"]),
+              open(HOT_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+def hot_sent():
+    """the list as the boards get it: the one in use first, then the others in table order"""
+    L = HOT["list"]
+    if not L:
+        return []
+    order = [HOT["use"]] + [i for i in range(len(L)) if i != HOT["use"]]
+    return [[L[i]["ssid"], L[i]["pass_"], L[i]["host"]] for i in order]
+
+
+def hot_version():
+    s = hot_sent()
+    return (zlib.crc32(json.dumps(s, ensure_ascii=False).encode()) % 65535) + 1 if s else 0
+
+
+def hot_check(ssid, pw, host):
+    """error text or None. The board parses the reply without JSON escapes: no " or \\ anywhere."""
+    if not ssid or len(ssid.encode()) > 32:
+        return "SSID 要 1–32 bytes"
+    if any(c in s for s in (ssid, pw, host) for c in '"\\'):
+        return "SSID／密碼不能有 \" 或 \\"
+    if pw and not 8 <= len(pw.encode()) <= 63:
+        return f"「{ssid}」的密碼要 8–63 字元（WPA2）"
+    if host and not _IPV4.match(host):
+        return f"「{ssid}」的伺服器位址要是 IPv4（例 172.20.10.2），或留空＝閘道"
+    return None
+
+
+def hot_boards():
+    """FW 2.20+ boards online now, and how many already have the current list"""
+    now, ver = time.time(), hot_version()
+    on = [d for d in DEV.values() if now - d["last"] < 5 and d.get("wifiv") is not None]
+    return on, sum(1 for d in on if d.get("wifiv") == ver)
+
+
+_LAPTOP_IPS = {"t": 0, "ips": []}
+
+
+def laptop_ips():
+    """this laptop's IPv4 addresses (to fill in "server address" for a phone hotspot), cached 10 s"""
+    if time.time() - _LAPTOP_IPS["t"] > 10:
+        import socket
+        try:
+            ips = sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)} - {"127.0.0.1"})
+        except Exception:
+            ips = []
+        _LAPTOP_IPS.update(t=time.time(), ips=ips)
+    return _LAPTOP_IPS["ips"]
+
+
+def hot_state():
+    on, ok = hot_boards()
+    old = sum(1 for d in DEV.values() if time.time() - d["last"] < 5 and d.get("wifiv") is None)
+    return dict(list=[dict(ssid=e["ssid"], host=e["host"], has_pass=bool(e["pass_"])) for e in HOT["list"]], use=HOT["use"],
+                ver=hot_version(), go=HOT["go"], online=len(on), updated=ok, old_fw=old, laptop_ips=laptop_ips())
+
+
+def hot_reply(d):
+    """detections-reply fields for a FW 2.20+ board (older boards get nothing new)"""
+    if d.get("wifiv") is None or not HOT["list"]:
+        return {}
+    ver = hot_version()
+    out = {"wifiv": ver, "wgo": HOT["go"]}
+    if d["wifiv"] != ver:
+        out["wifi"] = hot_sent()
+    return out
+
+
+def hot_set(rows):
+    """console "儲存清單": rows = [{ssid, pass ("" = keep the saved one), host}], at most 3, blank SSIDs dropped.
+    The hotspot in use stays in use (by SSID) and boards are NOT told to switch."""
+    old = {e["ssid"]: e["pass_"] for e in HOT["list"]}
+    cur = HOT["list"][HOT["use"]]["ssid"] if HOT["list"] else None
+    new = []
+    for r in (rows or [])[:HOT_MAX]:
+        ssid, pw, host = (r.get("ssid") or "").strip(), r.get("pass") or "", (r.get("host") or "").strip()
+        if not ssid:
+            continue
+        pw = pw or old.get(ssid, "")
+        err = hot_check(ssid, pw, host)
+        if err:
+            return err
+        if not pw:
+            return f"「{ssid}」還沒有密碼"
+        if any(e["ssid"] == ssid for e in new):
+            return f"「{ssid}」重複了"
+        new.append(dict(ssid=ssid, pass_=pw, host=host))
+    if not new:
+        return "至少要留一組熱點"
+    HOT["list"] = new
+    HOT["use"] = next((i for i, e in enumerate(new) if e["ssid"] == cur), 0)
+    hot_save()
+    return None
+
+
+def hot_switch(i, force=False):
+    """console "切換到這組": only once every online FW 2.20 board has the current list (so none is left without the new
+    hotspot's password when the old one goes off). Then the chosen one goes first and wgo counts up."""
+    if not 0 <= i < len(HOT["list"]):
+        return "沒有這一組"
+    on, ok = hot_boards()
+    if not force and ok < len(on):
+        return f"還有 {len(on) - ok} 台在線板子沒拿到最新清單，等全部 ✓ 再切（或勾「強制」）"
+    HOT["use"] = i; HOT["go"] += 1
+    hot_save()
+    return None
+
+
+hot_load()
 WIZ = None   # cover-the-lens wizard: {"slots":[...], "i":0, "base":{mac:lum}, "hits":{mac:n}}
 
 
@@ -97,7 +251,8 @@ def dev_list():
     return [dict(mac=m, name=d["name"], slot=d["slot"], online=now - d["last"] < 5, age=round(now - d["last"], 1) if d["last"] else None,
                  fps=d["fps"], fw=d["fw"], ip=d["ip"], lum=None if d["lum"] is None else round(d["lum"]), blink=d.get("blink_until", 0) > now,
                  dets=d.get("dets", []) if now - d["last"] < 5 else [], frame=bool(d.get("frame")),
-                 rssi=d.get("rssi"), up=d.get("up"), boots=d.get("boots", 0), isp=d.get("isp") or {})
+                 rssi=d.get("rssi"), up=d.get("up"), boots=d.get("boots", 0), isp=d.get("isp") or {},
+                 ssid=d.get("ssid"), wl=d.get("wl"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version())
             for m, d in sorted(DEV.items(), key=lambda kv: (kv[1]["slot"] or "9", kv[0]))]
 
 
@@ -216,7 +371,7 @@ def compute():
     step = dict(t=time.strftime("%M:%S", time.gmtime(time.time() - S["t0"])) if not S["sim"] else S["sim"][S["step"]]["t"], note=S["note"])
     js = ST.to_json(step, st, leds, online, people=people, net=net_stats())
     js["dets"] = {f"{k[0]}{k[1]}": v for k, v in S["dets"].items()}
-    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list()
+    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list(); js["hotspots"] = hot_state()
     S["state"], S["leds"] = js, leds
     return js
 
@@ -318,7 +473,7 @@ async def dev_dets(mac: str, req: Request):
     if b.get("up") is not None and d.get("up") is not None and b["up"] + 5 < d["up"]:
         d["boots"] = d.get("boots", 0) + 1          # uptime went backwards: the board rebooted since its last report
     d.update(last=now, fw=b.get("fw", ""), ip=req.client.host if req.client else "", dets=[list(x) for x in b.get("dets", [])][:30],
-             rssi=b.get("rssi"), up=b.get("up"))
+             rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"))   # FW 2.20: hotspot
     slot = d["slot"]
     if slot:
         ingest(slot, b)
@@ -328,6 +483,7 @@ async def dev_dets(mac: str, req: Request):
     out = hub_leds(slot) if slot else {"leds": [], "junctions": junc(S.get("leds") or {})}
     out.update(slot=slot or "", node=slot[1] if slot else "", blink=int(d.get("blink_until", 0) > now),
                snap=int(bool(WIZ) or d.get("snap_until", 0) > now or DS.wants_snap(mac)))
+    out.update(hot_reply(d))                        # FW 2.20: hotspot list (before ispv, which stays last)
     out.update(dev_isp_reply(d))
     return JSONResponse(out)
 
@@ -492,6 +648,9 @@ async def ws_ep(ws: WebSocket):
                 S["edits"].clear(); S["cams_off"].clear()
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
                 dirtest_set(m.get("dir"), m.get("sec", 60))
+            elif t in ("wifi_save", "wifi_use"):   # hotspot list (FW 2.20), see HOT
+                err = hot_set(m.get("list")) if t == "wifi_save" else hot_switch(int(m.get("i", -1)), bool(m.get("force")))
+                await ws.send_text(json.dumps({"type": "wifi_msg", "ok": not err, "text": err or ("已儲存，在線板子下一次回報就收到" if t == "wifi_save" else "已切換，板子收到後改連這一組")}, ensure_ascii=False))
             await broadcast(now=t not in ("snap",))
     except WebSocketDisconnect:
         S["clients"].pop(ws, None); S["people"].pop(pid, None)

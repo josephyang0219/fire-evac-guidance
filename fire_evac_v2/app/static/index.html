@@ -232,6 +232,18 @@ th{color:var(--muted);font-weight:500}
         <span class="hint">（備用）依序用手遮住提示位置的鏡頭約 2 秒，畫面變暗的那片板子就會被指派到該位置。平常用上面「鏡頭牆」拖曳指派比較快。</span>
       </div>
     </div>
+    <div class="card" id="wifiCard" style="grid-column:1/-1">
+      <h3>熱點設定 <span class="hint" style="font-weight:400">FW 2.20 起：板子記住最多 3 組熱點，目前這組連不上（或連上但找不到中控台 25 秒）就自動換下一組</span></h3>
+      <div class="tw"><table><thead><tr><th>#</th><th>SSID</th><th>密碼</th><th title="筆電在這個熱點上的 IP。留空＝閘道，也就是筆電自己開的熱點（Windows 熱點 192.168.137.1）。手機熱點要填筆電連上手機後拿到的 IP">中控台位址</th><th>使用中</th><th></th></tr></thead><tbody id="wifiTbl"></tbody></table></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
+        <button class="btn primary" id="wifiSave">儲存清單</button>
+        <label class="hint"><input type="checkbox" id="wifiForce"> 強制切換（不等全部板子拿到清單）</label>
+        <span class="mono" id="wifiStat"></span>
+      </div>
+      <p class="hint" id="wifiMsg"></p>
+      <p class="hint">步驟：填好按「儲存清單」→ 等「已更新 N/N」→ 再按要用那一組的「切換」。密碼留空＝沿用已存的；密碼只存在筆電的 app/hotspots.json（不進 git），畫面上不會顯示。<br>
+      注意：Windows 熱點最多 8 台，8 片板子剛好滿，筆電本身不算；手機熱點多半有上限（常見 5–10 台），先確認夠不夠。筆電同一張網卡又連上游又開熱點，會在兩個頻段間切換而斷訊。熱點要 2.4 GHz、WPA2。</p>
+    </div>
     <div class="card">
       <h3>情境回放</h3>
       <div class="row"><button class="btn primary" id="play">播放</button><input type="range" id="step" min="0" max="0" value="0" aria-label="時間點" style="flex:1"><span class="mono" id="stepLbl">0/0</span></div>
@@ -747,7 +759,28 @@ document.getElementById("copyState").onclick = async () => { const st = S.cur; c
 const SLOT_NAMES = {"1N":"1F 北","1W":"1F 西","1S":"1F 南","1E":"1F 東","2N":"2F 北","2W":"2F 西","2S":"2F 南","2E":"2F 東"};
 // 鏡頭調整（FW 2.9）：{"sat":30,"red":400} <-> "sat=30 red=400"
 function ispTxt(isp){ return Object.entries(isp || {}).map(([k, v]) => k + "=" + v).join(" "); }
+// ---------- 熱點設定（FW 2.20）----------
+function esc(t){ return String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]); }
+function renderWifi(st){
+  const h = st.hotspots, tb = document.getElementById("wifiTbl"); if (!h || !tb) return;
+  document.getElementById("wifiStat").textContent = `清單 v${h.ver}｜在線 FW 2.20 板子已更新 ${h.updated}/${h.online}${h.old_fw ? `｜舊韌體 ${h.old_fw} 台（不支援）` : ""}｜筆電 IP：${(h.laptop_ips || []).join("、") || "—"}`;
+  const key = JSON.stringify([h.list, h.use, h.updated === h.online]);
+  const ae = document.activeElement; if (S.wifiKey === key || (ae && tb.contains(ae) && ae.tagName === "INPUT")) return;
+  S.wifiKey = key;
+  const rows = [0, 1, 2].map(i => h.list[i] || {ssid:"", host:"", has_pass:false});
+  const inp = (cls, v, ph, type) => `<input class="${cls} mono" ${type ? `type="${type}"` : ""} value="${esc(v)}" placeholder="${ph}" autocomplete="off" style="font:inherit;width:11em;border:1px solid var(--line);border-radius:4px;padding:2px 4px;background:var(--panel);color:var(--ink)">`;
+  tb.innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${inp("wSsid", r.ssid, "（空）")}</td><td>${inp("wPass", "", r.has_pass ? "已存（不變）" : "8–63 字元", "password")}</td>
+    <td>${inp("wHost", r.host, "空白＝閘道")}</td><td>${h.list[i] && h.use === i ? "● 使用中" : ""}</td>
+    <td>${h.list[i] && h.use !== i ? `<button class="btn wUse" data-i="${i}">切換到這組</button>` : ""}</td></tr>`).join("");
+  tb.querySelectorAll(".wUse").forEach(b => b.onclick = () => {
+    const i = +b.dataset.i;
+    if (confirm(`讓所有板子改連「${h.list[i].ssid}」？
+筆電要已經連在那個熱點上，而且中控台位址要對，不然板子會連不到中控台、25 秒後再換回下一組。`))
+      send({type:"wifi_use", i, force:document.getElementById("wifiForce").checked});
+  });
+}
 function renderDevices(st){
+  renderWifi(st);
   const tb = document.getElementById("devTbl"); if (!tb || !st.devices) return;
   // state arrives up to 5x/s: rebuilding the table while a slot menu is open (or a name is being typed) closed the menu
   // at once, so the slot could not be changed by hand. Skip the rebuild while focus is in a menu/input of this table.
@@ -758,7 +791,7 @@ function renderDevices(st){
       <td><input class="devName" data-mac="${d.mac}" value="${d.name.replace(/"/g,"&quot;")}" style="font:inherit;width:9.5em;border:1px solid var(--line);border-radius:4px;padding:2px 4px;background:var(--panel);color:var(--ink)"><div class="hint mono">${d.mac}${d.ip ? " · " + d.ip : ""}</div></td>
       <td><span class="dot ${d.online ? "ok" : "bad"}"></span> ${d.online ? (d.fps ? d.fps + " 次/秒" : "在線") : (d.age == null ? "未連線" : "離線 " + d.age + " s")}<div class="hint">${(sig(d) + upTxt(d)).replace(/^ · /, "")}</div></td>
       <td><select class="devSlot" data-mac="${d.mac}"><option value="">未分配</option>${Object.entries(SLOT_NAMES).map(([k, v]) => `<option value="${k}" ${d.slot === k ? "selected" : ""}>${v}${devs.some(o => o.slot === k && o.mac !== d.mac) ? "（佔用）" : ""}</option>`).join("")}</select></td>
-      <td class="mono">${d.fw || "—"}</td>
+      <td class="mono">${d.fw || "—"}${d.ssid ? `<div class="hint">${esc(d.ssid)} #${d.wl}${d.wifi_ok ? " ✓" : " 舊清單"}</div>` : ""}</td>
       <td class="mono">${d.lum == null ? "—" : d.lum}</td>
       <td><input class="devIsp mono" data-mac="${d.mac}" value="${ispTxt(d.isp)}" placeholder="預設" title="空白＝SDK 預設。可填（空白分隔）：sat=0~100 飽和、con=0~100 對比、bri=-64~64 亮度、awb=1 自動白平衡／0 手動、red=256~2047 紅增益、blue=256~2047 藍增益（填 red/blue 會自動 awb=0）、gray=1 黑白。按 Enter 存檔，板子（FW 2.9+）下一次回報就套用" style="font:inherit;width:11em;border:1px solid var(--line);border-radius:4px;padding:2px 4px;background:var(--panel);color:var(--ink)"></td>
       <td><button class="btn devBlink" data-mac="${d.mac}" ${d.online ? "" : "disabled"}>${d.blink ? "閃燈中…" : "閃燈"}</button> <button class="btn devSnap" data-mac="${d.mac}" ${d.online ? "" : "disabled"}>畫面</button> <button class="btn devForget" data-mac="${d.mac}" title="從清單移除">移除</button></td></tr>`).join("");
@@ -923,10 +956,14 @@ function boot(){
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws"); S.ws = ws;
     ws.onopen = () => { S.live = true; document.getElementById("linktxt").textContent = "即時連線"; document.getElementById("linkdot").className = "dot ok"; };
     ws.onclose = () => { S.live = false; document.getElementById("linktxt").textContent = "連線中斷，重試中"; document.getElementById("linkdot").className = "dot bad"; setTimeout(boot, 2000); };
-    ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
+    ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "wifi_msg"){ const e = document.getElementById("wifiMsg"); e.textContent = m.text; e.style.color = m.ok ? "" : "var(--bad, #c33)"; S.wifiKey = null; return; } if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
       for (const [id, p] of S.people) if (!p.virtual) S.people.delete(id);
       for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); } };
   } catch (e) { document.getElementById("linktxt").textContent = "無法連線"; }
 }
 boot();
+document.getElementById("wifiSave").onclick = () => {
+  const tr = [...document.querySelectorAll("#wifiTbl tr")];
+  send({type:"wifi_save", list: tr.map(r => ({ssid:r.querySelector(".wSsid").value.trim(), pass:r.querySelector(".wPass").value, host:r.querySelector(".wHost").value.trim()}))});
+};
 </script>

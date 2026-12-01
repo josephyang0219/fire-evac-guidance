@@ -6,6 +6,8 @@
   (開發者控制台 → 裝置配置). Swapping boards around = change the dropdown, no re-flashing.
 
   Every 1 s (FW 2.11; 2.6-2.10 every 200 ms):  POST /api/dev/<MAC>/detections   {"seq","fps","fw","dets":[[cls,cx,cy,w,h,conf],...]}
+    FW 2.20 adds "ssid" (hotspot in use), "wl" (its entry 1..3), "wifiv" (hotspot list version); the reply then carries
+    "wifiv"/"wgo" and, while the board is behind, "wifi":[["ssid","pass","host"],...] (see "Wi-Fi list" below)
   Server answers: {"leds":["E","S"],"junctions":[{"id":"J(-1,1)","dir":"S"},...9 items],"slot":"1N","node":"N","blink":0,"snap":0}
     slot/node  position assigned in the console ("" = not assigned yet -> displays show "waiting")
     junctions  1F: one direction per junction J(i,j) at (i*99, j*99) mm, dir = N/S/E/W/UP/DOWN/X
@@ -71,11 +73,20 @@
 #ifndef OTA_SERVER_PORT
 #define OTA_SERVER_PORT 3000
 #endif
-const char* SSID = WIFI_SSID;
-const char* PASS = WIFI_PASS;
-const char* SERVER = EVAC_SERVER_IP;
+// FW 2.20: up to 3 hotspots (see "Wi-Fi list" further down). WIFI_SSID / WIFI_PASS = entry 1; WIFI_SSID2 / WIFI_PASS2 /
+// WIFI_HOST2 and ..3 are optional. WIFI_HOSTn = the laptop's address on that hotspot ("" = the gateway, i.e. the laptop
+// itself when it hosts the hotspot). The console can replace the whole list at run time (saved in flash).
+#ifndef WIFI_HOST
+#define WIFI_HOST EVAC_SERVER_IP
+#endif
+char SERVER[16] = EVAC_SERVER_IP;       // FW 2.20: the laptop on the hotspot in use (set by wlJoin)
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.19";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.20";               // bump for every OTA release: the OTA server checks it after the reboot
+extern int wlCur;                       // FW 2.20 Wi-Fi list (defined further down; used by the serial test commands)
+int wlNext(int k); void wlPrint(); void wlSwitch(int k, const char* why); const char* wlSsid();
+#define WL_MAX 3                        // here, not with the rest: the Arduino builder puts its prototypes above the sketch's own code
+struct WlEntry { char ssid[33]; char pass[65]; char host[16]; };
+struct WlStore { uint32_t magic; uint32_t ver; WlEntry e[WL_MAX]; uint32_t crc; };
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -176,11 +187,14 @@ bool camFake = false;                    // FW 2.16 test: "camdead" = act as if 
 //   wdt0 / wdt1   switch to the normal / AON watchdog      hang N   loop() sleeps N s in delay() without refreshing
 //   spin N        loop() busy-waits N s (other tasks run)   lock     interrupts off + endless loop (hard lock)
 //   wdtinfo       which watchdog, uptime, boot reason
+//   wifi          (2.20) hotspot list (no passwords) and the one in use     wifinext  (2.20) go to the next hotspot now
 //   camdead       (2.16) pretend the camera is dead: rescue 1 after 30 s, rescue 2 (sys_reset) 30 s later
 void testCmd(String c) {
   c.trim();
   int n = c.indexOf(' ') > 0 ? c.substring(c.indexOf(' ') + 1).toInt() : 15;
   if (c == "wdt0" || c == "wdt1") { wdtUse(c == "wdt1"); return; }
+  if (c == "wifi") { wlPrint(); Serial.print("[WIFI] in use #"); Serial.print(wlCur + 1); Serial.print(" "); Serial.print(wlSsid()); Serial.print(", server "); Serial.println(SERVER); return; }
+  if (c == "wifinext") { wlSwitch(wlNext(wlCur < 0 ? 0 : wlCur), "serial command"); return; }
   if (c == "camdead") { camFake = true; Serial.println("[TEST] camdead: NN results ignored until reboot"); return; }
   if (c == "wdtinfo") {
     Serial.print("[TEST] wdt="); Serial.print(wdtAon); Serial.print(" up="); Serial.print(millis() / 1000);
@@ -490,7 +504,7 @@ extern "C" {
 }
 #include "ota_banner.h"
 OTA ota;
-char otaServer[] = OTA_SERVER_IP;
+char otaServer[16] = OTA_SERVER_IP;               // FW 2.20: follows SERVER (the SDK keeps this pointer, reads it per use)
 const unsigned long OTA_INFO_MS = 30000;          // node info to the OTA server every 30 s ...
 const unsigned long OTA_INFO_BACKOFF_MS = 300000; // ... or every 5 min while it is not reachable
 const unsigned long OTA_FAIL_MS = 15000;          // COMPLETED for this long without a reboot = the update failed
@@ -531,6 +545,179 @@ void sendNodeInfo() {
 }
 #endif
 
+// ---------- Wi-Fi list (FW 2.20, 2026-12-02): up to 3 hotspots ----------
+// Entries in priority order: boot tries 1, 2, 3, 1, ... until one joins. Running: Wi-Fi lost -> rejoin the same one
+// (WL_TRIES tries) and then the next; joined but no server reply over it for WL_SERVER_MS (laptop not on that hotspot,
+// wrong address) -> next. The console sends a new list in the detections reply ("wifiv" = its checksum, "wifi" =
+// [["ssid","pass","host"],...] only while the board reports another wifiv); the board keeps it in flash and reports
+// "ssid" / "wifiv" / "wl" (entry in use) in every report. "wgo" = the console's switch counter: when it changes the
+// board rejoins entry 1 (the console puts the chosen hotspot first). Passwords never go to the serial port.
+// Flash: 0xFF0000 (last 64 KB block of the 16 MB NOR). Both SDK partition tables end at mp 0xFC0000 (OTA table: nn ends
+// at 0xF00000), so nothing else lives there; the SDK FlashMemory default (0xFD000) is inside fw1 and is NOT usable.
+#ifndef WIFI_SSID2
+#define WIFI_SSID2 ""
+#endif
+#ifndef WIFI_PASS2
+#define WIFI_PASS2 ""
+#endif
+#ifndef WIFI_HOST2
+#define WIFI_HOST2 ""
+#endif
+#ifndef WIFI_SSID3
+#define WIFI_SSID3 ""
+#endif
+#ifndef WIFI_PASS3
+#define WIFI_PASS3 ""
+#endif
+#ifndef WIFI_HOST3
+#define WIFI_HOST3 ""
+#endif
+extern "C" {
+#include "flash_api.h"
+}
+const uint32_t WL_MAGIC = 0x57494649;            // "WIFI"
+const uint32_t WL_FLASH_ADDR = 0xFF0000;
+const int WL_TRIES = 2;                          // failed rejoins on one hotspot before the next
+const unsigned long WL_SERVER_MS = 25000;        // joined but no complete server reply this long -> next hotspot
+flash_t wlFlash;
+WlStore wl;
+int wlCur = 0, wlFails = 0, wgoSeen = -1;
+unsigned long wlSince = 0;
+bool wlFromFlash = false;
+
+uint32_t wlCrc(const WlStore& s) {               // FNV-1a over everything before the crc field
+  const uint8_t* p = (const uint8_t*)&s; uint32_t h = 2166136261u;
+  for (size_t i = 0; i < offsetof(WlStore, crc); i++) { h ^= p[i]; h *= 16777619u; }
+  return h;
+}
+int wlCount() { int n = 0; for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0]) n++; return n; }
+int wlNext(int k) { for (int i = 1; i <= WL_MAX; i++) { int j = (k + i) % WL_MAX; if (wl.e[j].ssid[0]) return j; } return k; }
+void wlSet(WlStore& s, int k, const char* ssid, const char* pass, const char* host) {
+  strncpy(s.e[k].ssid, ssid, 32); strncpy(s.e[k].pass, pass, 64); strncpy(s.e[k].host, host, 15);
+}
+void wlDefaults() {                              // compiled list (secrets.h); ver 0 = "never got one from the console"
+  memset(&wl, 0, sizeof wl); wl.magic = WL_MAGIC;
+  wlSet(wl, 0, WIFI_SSID, WIFI_PASS, WIFI_HOST);
+  int k = 1;
+  if (strlen(WIFI_SSID2)) wlSet(wl, k++, WIFI_SSID2, WIFI_PASS2, WIFI_HOST2);
+  if (strlen(WIFI_SSID3)) wlSet(wl, k++, WIFI_SSID3, WIFI_PASS3, WIFI_HOST3);
+}
+bool wlLoad() {
+  WlStore t; flash_stream_read(&wlFlash, WL_FLASH_ADDR, sizeof t, (uint8_t*)&t);
+  if (t.magic != WL_MAGIC || t.crc != wlCrc(t) || !t.e[0].ssid[0]) return false;
+  for (int k = 0; k < WL_MAX; k++) { t.e[k].ssid[32] = 0; t.e[k].pass[64] = 0; t.e[k].host[15] = 0; }
+  wl = t; return true;
+}
+bool wlSave() {
+  wl.crc = wlCrc(wl);
+  flash_erase_sector(&wlFlash, WL_FLASH_ADDR);
+  flash_stream_write(&wlFlash, WL_FLASH_ADDR, sizeof wl, (uint8_t*)&wl);
+  WlStore t; flash_stream_read(&wlFlash, WL_FLASH_ADDR, sizeof t, (uint8_t*)&t);
+  return memcmp(&t, &wl, sizeof t) == 0;
+}
+void wlPrint() {                                 // never the passwords
+  Serial.print("[WIFI] list v"); Serial.print(wl.ver); Serial.print(wlFromFlash ? " (flash)" : " (compiled)");
+  for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0]) {
+    Serial.print(k == wlCur ? ", *" : ", "); Serial.print(k + 1); Serial.print(" "); Serial.print(wl.e[k].ssid);
+    Serial.print(" @"); Serial.print(wl.e[k].host[0] ? wl.e[k].host : "gateway");
+  }
+  Serial.println();
+}
+// join one entry (WiFi.begin blocks ~7 s on a miss); on success SERVER / otaServer point at the laptop on that hotspot
+bool wlJoinEntry(const WlEntry& e, const char* tag) {
+  Serial.print("[WIFI] joining "); Serial.print(tag); Serial.print(" "); Serial.println(e.ssid);
+  wdtRefresh();
+  int st = e.pass[0] ? WiFi.begin((char*)e.ssid, e.pass) : WiFi.begin((char*)e.ssid);
+  wdtRefresh();
+  wlSince = millis();
+  if (st != WL_CONNECTED) { Serial.print("[WIFI] "); Serial.print(e.ssid); Serial.println(" failed"); return false; }
+  if (e.host[0]) { strncpy(SERVER, e.host, 15); SERVER[15] = 0; }
+  else { IPAddress g = WiFi.gatewayIP(); snprintf(SERVER, sizeof SERVER, "%d.%d.%d.%d", g[0], g[1], g[2], g[3]); }
+#ifdef Arduino_OTA_MODE
+  strcpy(otaServer, SERVER);
+#endif
+  Serial.print("[WIFI] joined "); Serial.print(e.ssid); Serial.print(", server "); Serial.print(SERVER);
+  Serial.print(", "); Serial.print(WiFi.RSSI()); Serial.println(" dBm");
+  return true;
+}
+bool wlJoin(int k) {
+  char tag[4] = {'#', (char)('1' + k), 0};
+  wlCur = k;
+  return wlJoinEntry(wl.e[k], tag);
+}
+void wlSwitch(int k, const char* why) {          // leave the current hotspot for entry k
+  Serial.print("[WIFI] switch to #"); Serial.print(k + 1); Serial.print(": "); Serial.println(why);
+  WiFi.disconnect(); delay(200);
+  lastWifiTry = millis(); wlFails = 0;
+  if (!wlJoin(k)) wlFails = 1;                   // the rejoin code in loop() carries on (and moves on after WL_TRIES)
+}
+// boot: 1, 2, 3, then the compiled entry 1 (in case a bad list was saved), round and round
+void wlBootJoin() {
+  wlFromFlash = wlLoad();
+  if (!wlFromFlash) wlDefaults();
+  wlPrint();
+  WlStore d; memset(&d, 0, sizeof d); wlSet(d, 0, WIFI_SSID, WIFI_PASS, WIFI_HOST);
+  bool fallback = true;
+  for (int k = 0; k < WL_MAX; k++) if (!strcmp(wl.e[k].ssid, d.e[0].ssid)) fallback = false;
+  for (;;) {
+    for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0]) { if (wlJoin(k)) return; delay(500); }
+    if (fallback) { if (wlJoinEntry(d.e[0], "compiled")) { wlCur = -1; return; } delay(500); }
+  }
+}
+const char* wlSsid() { return wlCur >= 0 ? wl.e[wlCur].ssid : WIFI_SSID; }
+// reads the JSON string starting at r[i] == '"' (the server refuses " and \ in names / passwords: no escapes)
+int jStrAt(const String& r, int i, char* out, int cap) {
+  if (i < 0 || i >= (int)r.length() || r[i] != '"') return -1;
+  int q = r.indexOf('"', i + 1); if (q < 0 || q - i - 1 >= cap) return -1;
+  memcpy(out, r.c_str() + i + 1, q - i - 1); out[q - i - 1] = 0;
+  return q + 1;
+}
+void wlFromReply(const String& r) {              // called with complete replies only
+  int v = jInt(r, "wifiv"), p = r.indexOf("\"wifi\":[");
+  if (v > 0 && (uint32_t)v != wl.ver && p >= 0) {
+    WlStore t; memset(&t, 0, sizeof t); t.magic = WL_MAGIC; t.ver = v;
+    int i = p + 8, n = 0;
+    while (n < WL_MAX && i > 0 && i < (int)r.length() && r[i] == '[') {
+      i = jStrAt(r, i + 1, t.e[n].ssid, 33); if (i < 0 || r[i] != ',') { i = -1; break; }
+      i = jStrAt(r, i + 1, t.e[n].pass, 65); if (i < 0 || r[i] != ',') { i = -1; break; }
+      i = jStrAt(r, i + 1, t.e[n].host, 16); if (i < 0 || r[i] != ']') { i = -1; break; }
+      i++; n++;
+      if (i < (int)r.length() && r[i] == ',') i++;
+    }
+    if (i < 0 || !n || !t.e[0].ssid[0] || r[i] != ']') { Serial.println("[WIFI] bad list in the reply, ignored"); }
+    else {
+      String cur = wlSsid();
+      wl = t;
+      bool ok = wlSave(); wlFromFlash = ok;
+      wlCur = -1;
+      for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0] && cur == wl.e[k].ssid) wlCur = k;
+      Serial.print(ok ? "[WIFI] new list saved to flash: " : "[WIFI] new list, flash write FAILED: "); wlPrint();
+      if (wlCur < 0) { wlCur = 0; wlSwitch(0, "the hotspot in use is no longer on the list"); return; }
+    }
+  }
+  if (jHas(r, "wgo")) {
+    int g = jInt(r, "wgo");
+    if (wgoSeen < 0) wgoSeen = g;                 // first reply after boot: just remember it
+    else if (g != wgoSeen) { wgoSeen = g; if (wlCur != 0) wlSwitch(0, "console switch"); }
+  }
+}
+// once per report: rejoin / next hotspot
+void wlCheck() {
+  if (WiFi.status() != WL_CONNECTED) {
+    if (millis() - lastWifiTry <= WIFI_RETRY_MS) return;
+    lastWifiTry = millis();
+    int k = wlCur < 0 ? 0 : wlCur;
+    if (wlFails >= WL_TRIES && wlCount() > 1) { k = wlNext(k); wlFails = 0; }
+    Serial.println("wifi lost, rejoining");
+    AT("WiFi.begin (rejoin)"); if (wlJoin(k)) wlFails = 0; else wlFails++;
+    return;
+  }
+  unsigned long since = lastReply > wlSince ? lastReply : wlSince;
+  if (wlCount() > 1 && millis() - since > WL_SERVER_MS) {
+    AT("WiFi next hotspot"); wlSwitch(wlNext(wlCur < 0 ? 0 : wlCur), "no server reply over this hotspot for 25 s");
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   bootReason = *AON_BOOT_REASON;
@@ -541,7 +728,7 @@ void setup() {
   oled.setBusPins(Bus::Wire0, CORNER_SDA_PIN, CORNER_SCL_PIN);   // all software I2C (default; HAL is off)
   oled.setBusPins(Bus::Wire1, ARM_SDA_PIN, ARM_SCL_PIN);
   oled.setBusPins(Bus::Soft, SOFT_SDA_PIN, SOFT_SCL_PIN);
-  while (WiFi.begin((char*)SSID, (char*)PASS) != WL_CONNECTED) { wdtRefresh(); delay(1000); }   // hotspot away: keep waiting
+  wlBootJoin();                                        // FW 2.20: hotspots 1, 2, 3 in turn until one joins
   wdtRefresh();
   byte mac[6]; WiFi.macAddress(mac);
   sprintf(macStr, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -594,7 +781,8 @@ void loop() {
   AT("camCheck"); camCheck();                                                  // FW 2.16: camera self-rescue
   AT("ObjDet.getResult"); std::vector<ObjectDetectionResult> res = ObjDet.getResult();
   // rssi = Wi-Fi signal (dBm), up = seconds since boot: the console shows both, so weak signal / reboots / power loss can be told apart
-  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"nn\":" + nnLastRate + ",\"dets\":[";
+  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"nn\":" + nnLastRate +
+                ",\"ssid\":\"" + wlSsid() + "\",\"wifiv\":" + wl.ver + ",\"wl\":" + (wlCur + 1) + ",\"dets\":[";   // FW 2.20: hotspot in use
   for (size_t i = 0; i < res.size(); i++) {
     ObjectDetectionResult r = res[i];
     float cx = (r.xMin() + r.xMax()) / 2, cy = (r.yMin() + r.yMax()) / 2, w = r.xMax() - r.xMin(), h = r.yMax() - r.yMin();
@@ -621,6 +809,7 @@ void loop() {
     bool blink = jInt(resp, "blink");                                            // "閃燈": current sign blinks
     for (int k = 0; k < N_OWN; k++) oled.setIndex(k, blink && oled.sign(k) == Sign::Off ? Sign::Blocked : oled.sign(k), blink);
     snapOn = jInt(resp, "snap");
+    AT("wifi list"); if (replyComplete(resp)) wlFromReply(resp);                              // FW 2.20: hotspot list / console switch
     AT("applyIsp"); if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
     bool snapPaused = millis() < SNAP_BOOT_MS || (snapFails && millis() - snapPausedAt < snapPause());
     if (snapOn && !snapPaused && millis() - lastSnap > SNAP_MS) {                 // snapshot only when the console asks
@@ -639,14 +828,10 @@ void loop() {
     }
   }
   if (millis() - lastReply > LINK_TIMEOUT_MS && !linkLost) { linkLost = true; oled.setAll(Sign::Off); Serial.print("link lost ("); Serial.print(LINK_TIMEOUT_MS / 1000); Serial.println(" s without a complete reply)"); }
-  if (WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > WIFI_RETRY_MS) {    // dropped off the hotspot: rejoin
-    lastWifiTry = millis();
-    Serial.println("wifi lost, rejoining");
-    wdtRefresh();                       // WiFi.begin() blocks while it tries; longer than WDT_MS = reset, which also rejoins
-    AT("WiFi.begin (rejoin)"); WiFi.begin((char*)SSID, (char*)PASS);
-  }
-  if (millis() - lastReply > REBOOT_MS) {                                        // a minute without the server: start over
-    Serial.println("no server reply for 60 s, rebooting");
+  AT("wlCheck"); wlCheck();            // FW 2.20: dropped off -> rejoin, then the next hotspot (WiFi.begin blocks; > WDT_MS = reset, which also rejoins)
+  // a minute without the server: start over (FW 2.20: +30 s per extra hotspot, so each gets its WL_SERVER_MS try first)
+  if (millis() - lastReply > REBOOT_MS + 30000UL * (wlCount() > 1 ? wlCount() - 1 : 0)) {
+    Serial.print("no server reply for "); Serial.print((millis() - lastReply) / 1000); Serial.println(" s, rebooting");
     delay(200);
     sys_reset();
   }
