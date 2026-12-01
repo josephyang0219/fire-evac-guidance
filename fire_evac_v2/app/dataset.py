@@ -12,8 +12,8 @@
   抓一輪：每台已指派、在線的板子各存一張「按下之後才拍到」的新快照（FW 2.8 起板子快照每 2 秒一張，最多等 8 秒）
   連續錄製：通煙用，每台每 interval 秒存一張，可以按「點香／換燈光／熄香」記下時間點
 空場景類型的組，存下來就直接當「已檢查、沒有框」。
-匯出：所有「已檢查」的張數寫成 YOLO 資料集 captures/_export/<時間>/images、labels（類別 0–6 同訓練），
-      之後 make_dataset.py --src <那個資料夾>:3 就能放進訓練。
+匯出：已檢查的張數依組分資料夾寫成 YOLO 資料集 captures/_export/<時間>/<組名>/images、labels（類別 0–6 同訓練，可只匯出勾選的組），
+      之後 make_dataset.py --src <組資料夾>:3 就能放進訓練。刪組：整組移到 captures/_trash/<時間>_<組名>/。
 """
 import asyncio, json, os, re, shutil, time
 from fastapi import APIRouter, Request
@@ -285,27 +285,66 @@ async def rec_delete(sid: str, fn: str):
     return dict(ok=True, info=_set_summary(sid))
 
 
+def _safe_name(name, used):
+    """組名 → 資料夾名：非法字元換成 _，重複時加序號"""
+    base = re.sub(r'[\/:*?"<>|\x00-\x1f]', "_", (name or "").strip()).strip(" .") or "set"
+    out, k = base, 2
+    while out.lower() in used:
+        out = f"{base}_{k}"; k += 1
+    used.add(out.lower())
+    return out
+
+
 @router.post("/api/rec/export")
-async def rec_export():
-    """已檢查的張數 → YOLO 資料集（images/ labels/），檔名前面加組 id；回傳張數、框數與路徑"""
-    out = os.path.join(ROOT, "_export", time.strftime("%Y%m%d_%H%M%S"))
-    os.makedirs(os.path.join(out, "images")); os.makedirs(os.path.join(out, "labels"))
-    n = nb = 0; per = {c: 0 for c in CLASSES}; rows = []
+async def rec_export(req: Request):
+    """已檢查的張數 → YOLO 資料集，依組分資料夾：_export/<時間>/<組名>/images、labels；
+    body {"sets": [組 id…]} 只匯出勾選的組，沒給就全部。回傳張數、框數、路徑與每組張數"""
+    try:
+        b = await req.json()
+    except Exception:
+        b = {}
+    only = set(b.get("sets") or []) if isinstance(b, dict) else set()
+    out = os.path.join(ROOT, "_export", time.strftime("%Y%m%d_%H%M%S")); k = 1
+    while os.path.exists(out):
+        k += 1; out = os.path.join(ROOT, "_export", time.strftime("%Y%m%d_%H%M%S") + f"_{k}")
+    os.makedirs(out)
+    n = nb = 0; per = {c: 0 for c in CLASSES}; rows = []; groups = []; used = set()
     for sid in sorted(os.listdir(ROOT)):
-        if sid.startswith("_") or not os.path.isdir(os.path.join(ROOT, sid)):
+        if sid.startswith("_") or not os.path.isdir(os.path.join(ROOT, sid)) or (only and sid not in only):
             continue
         lab = _jload(os.path.join(ROOT, sid, "labels.json"), {})
         meta = _jload(os.path.join(ROOT, sid, "meta.json"), {})
+        gdir, gn = None, 0
         for f in _frames(sid):
             l = lab.get(f["file"])
             if not l or not l.get("reviewed") or not os.path.exists(os.path.join(ROOT, sid, f["file"])):
                 continue
-            stem = f"{sid}__{f['file'][:-4]}"
-            shutil.copy2(os.path.join(ROOT, sid, f["file"]), os.path.join(out, "images", stem + ".jpg"))
-            with open(os.path.join(out, "labels", stem + ".txt"), "w", encoding="ascii", newline="\n") as fo:
+            if gdir is None:
+                gdir = _safe_name(meta.get("name") or sid, used)
+                os.makedirs(os.path.join(out, gdir, "images")); os.makedirs(os.path.join(out, gdir, "labels"))
+            stem = f["file"][:-4]
+            shutil.copy2(os.path.join(ROOT, sid, f["file"]), os.path.join(out, gdir, "images", stem + ".jpg"))
+            with open(os.path.join(out, gdir, "labels", stem + ".txt"), "w", encoding="ascii", newline="\n") as fo:
                 for c, cx, cy, w, h in l["boxes"]:
                     fo.write(f"{c} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n"); per[CLASSES[c]] += 1; nb += 1
-            rows.append([stem, sid, meta.get("name", ""), meta.get("kind", ""), f.get("slot") or "", f.get("light", "")]); n += 1
+            rows.append([gdir + "/" + stem, sid, meta.get("name", "").replace(",", " "), meta.get("kind", ""), f.get("slot") or "", f.get("light", "")]); n += 1; gn += 1
+        if gdir:
+            groups.append(dict(set=sid, folder=gdir, images=gn))
     with open(os.path.join(out, "sources.csv"), "w", encoding="utf-8") as fo:
         fo.write("stem,set,name,kind,slot,light\n" + "".join(",".join(map(str, r)) + "\n" for r in rows))
-    return dict(ok=True, path=out, images=n, boxes=nb, per_class=per)
+    return dict(ok=True, path=out, images=n, boxes=nb, per_class=per, groups=groups)
+
+
+@router.post("/api/rec/delset/{sid}")
+async def rec_delset(sid: str):
+    """刪一整組：不永久刪除，整個資料夾移到 captures/_trash/<時間>_<組名>/（可手動搬回）；錄製中的組不能刪"""
+    d = _sdir(sid)
+    if not os.path.isdir(d) or sid.startswith("_"):
+        return JSONResponse(dict(ok=False, msg="找不到這一組"), status_code=404)
+    if REC["on"] and REC["set"] == sid:
+        return JSONResponse(dict(ok=False, msg="這一組正在錄製，請先停止錄製"), status_code=409)
+    info = _set_summary(sid)
+    dest = os.path.join(ROOT, "_trash", f"{time.strftime('%Y%m%d_%H%M%S')}_{_safe_name(info['name'], set())}")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.move(d, dest)
+    return dict(ok=True, trash=dest, n=info["n"])

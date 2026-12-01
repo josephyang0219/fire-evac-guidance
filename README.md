@@ -52,7 +52,7 @@ RTSP → MediaMTX → WebRTC（看鏡頭畫面）／中控台網頁
 | 路徑 | 內容 |
 |---|---|
 | `docs/` | 任務板、上機測試紀錄、OLED 方向指引設計 |
-| `fire_evac_v2/app/` | 伺服器 `server.py`、路徑規劃 `evac.py`、中控台 `static/index.html` |
+| `fire_evac_v2/app/` | 伺服器 `server.py`、路徑規劃 `evac.py`、中控台 `static/index.html`、錄製與標記 `dataset.py`＋`static/label.html`（/label：匯出依組分資料夾、可只匯出勾選的組；刪組＝移到 `captures/_trash/`，不永久刪除） |
 | `fire_evac_v2/firmware/` | `hub_model_test_official`（官方模型，用來確認硬體）→ `hub_model_test`（本組模型）→ `hub_node`（正式節點） |
 | `fire_evac_v2/model/` | 上板用的 `best_reparam.pt`、`yolov7_tiny_576x320.nb` 和模型結構檔 |
 | `fire_evac_v2/sim/` | 路徑規劃模擬與影片產生 |

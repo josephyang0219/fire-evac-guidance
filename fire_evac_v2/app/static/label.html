@@ -51,9 +51,12 @@ input[type=text],select{font:inherit;border:1px solid var(--line);border-radius:
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--muted)}
 .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
 .sets{display:flex;flex-direction:column;gap:4px;margin-top:8px;max-height:60vh;overflow:auto}
-.sets button{all:unset;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent}
-.sets button:hover{background:var(--panel2)}
-.sets button[aria-current="true"]{border-color:var(--acc);background:var(--panel2)}
+.setrow{display:flex;gap:6px;align-items:center}
+.setrow>button.open{flex:1}
+.setrow .x{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--bad);border-radius:6px;padding:2px 8px;cursor:pointer}
+.sets button.open{all:unset;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.sets button.open:hover{background:var(--panel2)}
+.sets button.open[aria-current="true"]{border-color:var(--acc);background:var(--panel2)}
 .sets .nm{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar{height:4px;border-radius:2px;background:var(--line);grid-column:1/-1;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--ok)}
@@ -117,6 +120,7 @@ input[type=text],select{font:inherit;border:1px solid var(--line);border-radius:
     <div class="card">
       <h2>組</h2>
       <div class="row"><label><input type="checkbox" id="lOnlyTodo"> 只看還沒檢查的</label><span class="spacer"></span><button class="btn" id="lExport">匯出訓練資料</button></div>
+      <div class="row"><label><input type="checkbox" id="lAll"> 全選</label><span class="hint">匯出：勾選的組（都沒勾＝全部），每組一個資料夾</span></div>
       <div class="sets" id="lSets"></div>
       <p class="hint" id="lExportMsg"></p>
     </div>
@@ -201,15 +205,32 @@ setInterval(() => { if (!$("tab-rec").hidden) refreshRec(); }, 2000); refreshRec
 const L = {sets:[], sid:null, frames:[], i:0, boxes:[], sel:-1, cls:0, dirty:false, src:""};
 async function loadSets(){
   const d = await api("/api/rec/sets"); L.sets = d.sets;
-  $("lSets").innerHTML = d.sets.length ? d.sets.map(s => `<button data-sid="${s.id}" aria-current="${s.id === L.sid}"><span class="nm">${esc(s.name)}</span><span class="hint">${s.reviewed}/${s.n}</span>
-      <span class="hint">${s.kind_name}・${new Date(s.created*1000).toLocaleString("zh-TW", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"})}・${s.boxes} 個框</span><span></span><span class="bar"><i style="width:${s.n ? 100*s.reviewed/s.n : 0}%"></i></span></button>`).join("")
+  $("lSets").innerHTML = d.sets.length ? d.sets.map(s => `<div class="setrow"><input type="checkbox" class="pick" data-sid="${s.id}" ${PICK.has(s.id) ? "checked" : ""} title="匯出這組"><button class="open" data-sid="${s.id}" aria-current="${s.id === L.sid}"><span class="nm">${esc(s.name)}</span><span class="hint">${s.reviewed}/${s.n}</span>
+      <span class="hint">${s.kind_name}・${new Date(s.created*1000).toLocaleString("zh-TW", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"})}・${s.boxes} 個框</span><span></span><span class="bar"><i style="width:${s.n ? 100*s.reviewed/s.n : 0}%"></i></span></button><button class="x" data-del="${s.id}" title="刪除這組（移到 _trash）">刪除</button></div>`).join("")
     : `<p class="hint">還沒有錄過。先到「錄製」抓一輪。</p>`;
-  for (const b of $("lSets").querySelectorAll("button")) b.onclick = () => openSet(b.dataset.sid);
+  for (const b of $("lSets").querySelectorAll("button.open")) b.onclick = () => openSet(b.dataset.sid);
+  for (const c of $("lSets").querySelectorAll(".pick")) c.onchange = () => { c.checked ? PICK.add(c.dataset.sid) : PICK.delete(c.dataset.sid); };
+  for (const b of $("lSets").querySelectorAll("button.x")) b.onclick = () => delSet(b.dataset.del);
+}
+const PICK = new Set();
+$("lAll").onchange = () => { for (const c of $("lSets").querySelectorAll(".pick")){ c.checked = $("lAll").checked; c.onchange(); } };
+async function delSet(sid){
+  const s = L.sets.find(x => x.id === sid); if (!s) return;
+  if (RS && RS.on && RS.set === sid){ toast("這組正在錄製，請先停止錄製"); return; }
+  if (!confirm(`刪除組「${s.name}」？
+會刪除 ${s.n} 張照片（含標註）。
+不會永久刪除：整組移到 captures/_trash/，必要時可手動搬回。`)) return;
+  const r = await fetch(`/api/rec/delset/${sid}`, {method:"POST"}).then(x => x.json());
+  if (!r.ok){ toast(r.msg || "刪除失敗"); return; }
+  PICK.delete(sid);
+  if (L.sid === sid){ L.sid = null; L.frames = []; L.dirty = false; L.boxes = []; $("lTitle").textContent = "選一組開始"; $("lStrip").innerHTML = ""; $("lImg").removeAttribute("src"); draw(); }
+  $("lExportMsg").textContent = `已刪除「${s.name}」（${r.n} 張）→ 移到 ${r.trash}`;
+  loadSets();
 }
 async function openSet(sid, keepIndex){
   if (L.dirty) await save(false);
   const d = await api(`/api/rec/set/${sid}`); L.sid = sid; L.frames = d.frames;
-  for (const b of $("lSets").querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.sid === sid));
+  for (const b of $("lSets").querySelectorAll("button.open")) b.setAttribute("aria-current", String(b.dataset.sid === sid));
   $("lTitle").textContent = `${d.meta.name}（${d.info.kind_name}）`;
   const first = $("lOnlyTodo").checked ? L.frames.findIndex(f => !f.reviewed) : 0;
   await go(keepIndex != null ? keepIndex : Math.max(0, first));
@@ -257,8 +278,9 @@ $("lDel").onclick = async () => {
 $("lOnlyTodo").onchange = () => { if (L.sid) openSet(L.sid); };
 $("lExport").onclick = async () => {
   if (L.dirty) await save(false);
-  const r = await api("/api/rec/export", {method:"POST", body:{}});
-  $("lExportMsg").textContent = `匯出 ${r.images} 張、${r.boxes} 個框（${Object.entries(r.per_class).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join("、") || "全部是空場景"}）→ ${r.path}`;
+  const sets = [...PICK];
+  const r = await api("/api/rec/export", {method:"POST", body:{sets}});
+  $("lExportMsg").textContent = `匯出 ${sets.length ? `勾選的 ${sets.length} 組` : "全部的組"}：${r.images} 張、${r.boxes} 個框（${Object.entries(r.per_class).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join("、") || "全部是空場景"}）→ 伺服器電腦的 ${r.path}，每組一個子資料夾：${r.groups.map(g => `${g.folder}（${g.images}）`).join("、") || "（沒有已檢查的張數）"}`;
 };
 // class buttons
 $("lClasses").innerHTML = CLS.map(([n, c], k) => `<button data-c="${k}" aria-pressed="${k === 0}"><i style="background:${c}"></i>${n}<kbd>${k + 1}</kbd></button>`).join("");
