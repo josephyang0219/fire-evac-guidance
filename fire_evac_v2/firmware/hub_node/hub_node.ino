@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.13";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.14";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -87,6 +87,9 @@ const char* FW = "2.13";                // bump for every OTA release: the OTA s
 // FW 2.13 (12-01): the centre OLED is wired to the N board's Pin18/19 (user: "2N ... 第三塊是中間位置，對應腳位 1819";
 // the as-built centre hole is on the north arm, (0,9)), not the S board. top stays N: it is the compass direction of
 // the screen's top edge in the floor plan, fixed by the hole, whichever board drives it. N boards 3 OLEDs, S boards 2.
+// FW 2.14 (12-01): direction test (server /api/dirtest, N/E/S/W, photos from below): on 2F the 5 cross OLEDs were right,
+// all 4 corners showed the asked direction turned 90 deg clockwise (N->E, E->S, ...), i.e. a pure rotation, mirroring
+// fine -> each 2F corner top one step clockwise. 1F corners not tested yet (boards off), left as they were.
 // software I2C pins per bus (Arduino pin numbers); the wiring is unchanged from the Wire/Wire1 days
 #define CORNER_SDA_PIN 3                // PE_4
 #define CORNER_SCL_PIN 4                // PE_3
@@ -112,14 +115,14 @@ const SlotOled OLED_MAP[] = {
   {"1W", OLED("J(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},    // SW corner
   {"1W", OLED("J(-1,0)",  Bus::Wire1, 0x3C,             E)},    // W cross-arm middle
   // 2F: same layout (corners 0.5-1.75 mm further out, see wiring_8hub/README.md)
-  {"2N", OLED("J2(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, E)},
+  {"2N", OLED("J2(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, S)},   // 2.14: E->S (12-01 photo test)
   {"2N", OLED("J2(0,1)",   Bus::Wire1, 0x3C,             S)},
   {"2N", OLED("J2(0,0)",   Bus::Soft,  0x3C,             N)},   // 2.13: centre on the N board
-  {"2E", OLED("J2(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},
+  {"2E", OLED("J2(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, W)},   // 2.14: S->W
   {"2E", OLED("J2(1,0)",   Bus::Wire1, 0x3C,             W)},
-  {"2S", OLED("J2(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},   // 2.11: S->W
+  {"2S", OLED("J2(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, N)},   // 2.11: S->W; 2.14: W->N
   {"2S", OLED("J2(0,-1)",  Bus::Wire1, 0x3C,             N)},
-  {"2W", OLED("J2(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},
+  {"2W", OLED("J2(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, E)},   // 2.14: N->E
   {"2W", OLED("J2(-1,0)",  Bus::Wire1, 0x3C,             E)},
 };
 const int N_MAP = sizeof(OLED_MAP) / sizeof(SlotOled);
