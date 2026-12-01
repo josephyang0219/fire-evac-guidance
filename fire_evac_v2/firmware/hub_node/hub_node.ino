@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.15";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.16";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -167,14 +167,17 @@ uint32_t bootReason = 0;
 volatile const char* loopAt = "setup";   // FW 2.11: last step loop() reached (stallTask)
 volatile uint32_t loopBeat = 0;
 #define AT(x) (loopAt = (x))
+bool camFake = false;                    // FW 2.16 test: "camdead" = act as if no NN result comes (until reboot)
 // Serial test commands (115200, one per line), to prove the watchdog resets a stuck loop():
 //   wdt0 / wdt1   switch to the normal / AON watchdog      hang N   loop() sleeps N s in delay() without refreshing
 //   spin N        loop() busy-waits N s (other tasks run)   lock     interrupts off + endless loop (hard lock)
 //   wdtinfo       which watchdog, uptime, boot reason
+//   camdead       (2.16) pretend the camera is dead: rescue 1 after 30 s, rescue 2 (sys_reset) 30 s later
 void testCmd(String c) {
   c.trim();
   int n = c.indexOf(' ') > 0 ? c.substring(c.indexOf(' ') + 1).toInt() : 15;
   if (c == "wdt0" || c == "wdt1") { wdtUse(c == "wdt1"); return; }
+  if (c == "camdead") { camFake = true; Serial.println("[TEST] camdead: NN results ignored until reboot"); return; }
   if (c == "wdtinfo") {
     Serial.print("[TEST] wdt="); Serial.print(wdtAon); Serial.print(" up="); Serial.print(millis() / 1000);
     Serial.print(" s boot reason 0x"); Serial.println(bootReason, HEX); return;
@@ -343,6 +346,78 @@ bool getImageTimed(int ch, uint32_t* addr, uint32_t* len) {
   *addr = *a; *len = *l;
   return true;
 }
+// FW 2.16 (12-01): camera self-rescue. After a USB flash, RST, USB unplug or a USB-hub voltage dip the camera sometimes
+// gives nothing at all: every preview fails ([SNAP] no JPEG) and the NN never produces a result, while a software reset
+// (sys_reset, as after an OTA) brings it back (seen on 333A, 43C8, 336D). The boot log looks the same on good and bad
+// boots. Now: NN results are counted (ObjDet result callback, called once per inference, also with 0 objects); no NN
+// result for CAM_DEAD_MS, or SNAP_DEAD_FAILS previews in a row failed -> rescue 1: restart both camera channels; still
+// dead -> rescue 2: sys_reset(). At most these 2 per chain of boots: the count lives in an AON register (kept over
+// sys_reset and watchdog resets, 0 after power-up), and is cleared once the camera has run CAM_OK_MS.
+extern "C" int video_get_video_sensor_status(void);     // video_api.h (libarduino_sensor_sel.a): printed for diagnosis
+extern "C" int voe_boot_fsc_status(void);
+volatile uint32_t* const AON_SW_DBG1 = (volatile uint32_t*)0x40009058;   // AON_REG_AON_SW_DBG1, "SW use"
+const uint32_t CAM_MAGIC = 0xCA3E0000;
+const unsigned long CAM_DEAD_MS = 30000;       // no NN result this long = camera dead
+const int SNAP_DEAD_FAILS = 3;                 // or this many failed previews in a row (60 s + 120 s apart: ~3 min)
+const unsigned long CAM_OK_MS = 60000;         // NN results without a gap this long = healthy, rescue count back to 0
+const int CAM_RESCUE_MAX = 2;
+volatile uint32_t nnFrames = 0;
+uint32_t nnSeen = 0, nnRateBase = 0, nnLastRate = 0;
+unsigned long camLastFrame = 0, camOkSince = 0, nnRateAt = 0;
+int camRescues = 0;                            // this chain of boots (from AON_SW_DBG1)
+bool camGaveUp = false;
+void nnCountCb(std::vector<ObjectDetectionResult>) { nnFrames++; }
+int camRescueCount() { uint32_t v = *AON_SW_DBG1; return (v & 0xFFFF0000) == CAM_MAGIC ? (int)(v & 0xFF) : 0; }
+void camRescueSet(int n) { *AON_SW_DBG1 = n ? (CAM_MAGIC | (uint32_t)n) : 0; camRescues = n; }
+void camDiag() {
+  Serial.print("sensor status "); Serial.print(video_get_video_sensor_status());
+  Serial.print(", fcs "); Serial.print(voe_boot_fsc_status());
+  Serial.print(", NN results "); Serial.print(nnFrames);
+  Serial.print(", rescues "); Serial.print(camRescues); Serial.print("/"); Serial.println(CAM_RESCUE_MAX);
+}
+void camCheck() {                              // once per report (1/s)
+  unsigned long now = millis();
+  uint32_t f = camFake ? nnSeen : nnFrames;
+  if (now - nnRateAt >= 5000) { nnLastRate = (f - nnRateBase) / 5; nnRateBase = f; nnRateAt = now; }  // reported as "nn"
+  bool fresh = f != nnSeen; nnSeen = f;
+  if (fresh) {
+    if (!camOkSince) camOkSince = now;
+    camLastFrame = now;
+    static bool said = false;
+    if (!said && now - camOkSince > 5000) { said = true; Serial.print("[CAM] ok, "); Serial.print(nnLastRate); Serial.print(" NN results/s, "); camDiag(); }
+    if (snapFails < SNAP_DEAD_FAILS) {
+      if ((camRescues || camGaveUp) && now - camOkSince > CAM_OK_MS) {
+        camRescueSet(0); camGaveUp = false; Serial.println("[CAM] ok for 60 s, rescue count cleared");
+      }
+      return;
+    }
+  } else {
+    camOkSince = 0;
+    if (now - camLastFrame < CAM_DEAD_MS && snapFails < SNAP_DEAD_FAILS) return;
+  }
+  if (camGaveUp) return;
+  Serial.print("[CAM] dead: "); Serial.print((now - camLastFrame) / 1000); Serial.print(" s without NN result, ");
+  Serial.print(snapFails); Serial.print(" previews failed in a row; "); camDiag();
+  if (camRescues >= CAM_RESCUE_MAX) {
+    camGaveUp = true;
+    Serial.println("[CAM] already rescued twice since power-up: giving up (power cycle or OTA reboot needed)");
+    return;
+  }
+  if (camRescues == 0) {
+    camRescueSet(1);                           // written first: a hang in here -> watchdog reset -> next time sys_reset
+    Serial.println("[CAM] rescue 1/2: restarting camera channels");
+    Camera.channelEnd(CH_NN); Camera.channelEnd(CH_JPG);
+    wdtRefresh(); delay(500); wdtRefresh();
+    Camera.channelBegin(CH_JPG); Camera.channelBegin(CH_NN);
+    wdtRefresh();
+    camLastFrame = millis(); snapFails = 0;
+    return;
+  }
+  camRescueSet(camRescues + 1);
+  Serial.print("[CAM] rescue "); Serial.print(camRescues); Serial.println("/2: sys_reset (as after an OTA)");
+  delay(200);
+  sys_reset();
+}
 char macStr[13];
 
 // tiny helpers for the fixed-shape JSON reply (jHas: key present, so 0 can be told from "missing")
@@ -452,6 +527,7 @@ void setup() {
   // goes through tools/build_hub_node.py, which writes a copy of this sketch with this one line switched to the
   // customized (SD card) model, sd:/NN_MDL/yolov7_tiny.nb.
   ObjDet.modelSelect(OBJECT_DETECTION, DEFAULT_YOLOV7TINY, NA_MODEL, NA_MODEL);
+  ObjDet.setResultCallback(nnCountCb);                 // FW 2.16: counts NN results (camera health)
   ObjDet.begin();
   videoStreamerNN.registerInput(Camera.getStream(CH_NN));
   videoStreamerNN.setStackSize();
@@ -463,6 +539,10 @@ void setup() {
   // the top of setup(), 10 s from here on: loop() refreshes it every pass (also during an OTA download: the SDK threads
   // do the download, loop() keeps running every 100 ms; a reset mid-download just boots the old image again).
   wdtUse(HUB_WDT_AON);
+  camRescues = camRescueCount();                       // FW 2.16: camera rescues since power-up (AON register)
+  Serial.print("camera rescues so far "); Serial.print(camRescues); Serial.print(" (AON_SW_DBG1 0x");
+  Serial.print(*AON_SW_DBG1, HEX); Serial.println(")");
+  camLastFrame = millis();
   loopBeat = millis();
   xTaskCreate(stallTask, "stall", 1024, NULL, configMAX_PRIORITIES - 2, NULL);
 }
@@ -477,9 +557,10 @@ void loop() {
 #endif
   if (millis() - lastPost < POST_MS) { delay(10); return; }                    // FW 2.6: reports at a fixed rate (POST_MS)
   lastPost = millis();
+  AT("camCheck"); camCheck();                                                  // FW 2.16: camera self-rescue
   AT("ObjDet.getResult"); std::vector<ObjectDetectionResult> res = ObjDet.getResult();
   // rssi = Wi-Fi signal (dBm), up = seconds since boot: the console shows both, so weak signal / reboots / power loss can be told apart
-  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"dets\":[";
+  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"nn\":" + nnLastRate + ",\"dets\":[";
   for (size_t i = 0; i < res.size(); i++) {
     ObjectDetectionResult r = res[i];
     float cx = (r.xMin() + r.xMax()) / 2, cy = (r.yMin() + r.yMax()) / 2, w = r.xMax() - r.xMin(), h = r.yMax() - r.yMin();

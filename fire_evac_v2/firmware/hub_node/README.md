@@ -64,6 +64,31 @@
 
 12-01 **FW 2.15**（編譯通過，還沒上板）：修正預覽保護。19:02 USB 集線器斷電，4 台一起重開。333A、43C8 在開機後 2–4 秒就去抓 JPEG，那時鏡頭還在初始化（`hal_voe_send2voe too long ... cmd 0x206`），之後 60 秒、120 秒的重試也失敗，第 3 次就被 2.12 的規則永久關掉預覽。現在：開機後 20 秒內不拍；失敗後 60 秒重試，連續失敗就加倍間隔，最長 5 分鐘，不會永久關閉；成功一次計數就歸零（印 `[SNAP] JPEG ok again`）。
 
+12-01 **FW 2.16**（編譯通過，還沒上板）：鏡頭自救。
+
+- **現象**：USB 燒錄、按 RST、拔插 USB 或集線器壓降後重開，有時鏡頭完全沒有影像，預覽一直失敗、NN 也沒有結果；OTA 後的軟體重開（`sys_reset`）就正常。出現過的板子：333A、43C8、336D。開機訊息和正常時一樣，看不出差別。
+- **偵測**：
+  - 用 `ObjDet.setResultCallback` 計算 NN 結果數。每次推論都會呼叫一次，沒有物件也算。
+  - 回報 JSON 多了 `"nn"`：每秒結果數，5 秒平均。
+- **自救條件**：30 秒沒有 NN 結果，或預覽連續失敗 3 次（約 3 分鐘）。
+- **自救步驟**：
+  - 第 1 次：重開兩個鏡頭通道（`channelEnd` → `channelBegin`）。
+  - 還是不行：第 2 次 `sys_reset()`。
+  - 兩次之後就放棄，只印訊息，不再重開。
+- **重開次數的記錄**：
+  - 記在 AON 暫存器 `AON_SW_DBG1`（0x40009058），以 0xCA3E 為標記。軟體重開和看門狗重開都會保留，斷電後歸零。
+  - 鏡頭連續正常 60 秒，次數就清為 0。
+- **序列埠訊息**：
+  - 開機印 `camera rescues so far N`。
+  - 正常時印 `[CAM] ok, x NN results/s`；死掉時印 `[CAM] dead ... rescue 1/2|2/2`。
+  - 兩種訊息都附 `sensor status`、`fcs`（`video_get_video_sensor_status()`、`voe_boot_fsc_status()`），用來比較冷開機和軟體重開。
+- **測試指令** `camdead`：假裝 NN 沒有結果。30 秒後重開通道，再 30 秒後 `sys_reset`；重開後應印出 `camera rescues so far 2`。
+- **冷開機和 sys_reset 為什麼不同（未證實）**：
+  - SDK 沒有 sensor 上電延遲或重新上電的參數可以設。
+  - `video_peri_info_t` 有 rst／pwdn／pwr_ctrl 腳位，但由 VOE 韌體控制，Arduino 層看不到。
+  - `video_init_peri()`／`video_deinit_peri()`／`video_reset_fw()` 存在，但沒有文件，2.16 沒有用。
+  - 推測是 sensor 的上電或 reset 時序：冷開機時 sensor 和 SoC 一起上電；`sys_reset` 時 sensor 一直有電，VOE 重新初始化就順利。要比對兩種開機的 `sensor status`／`fcs` 才能確認。
+
 ## 1. 路口編號
 
 1F 井字型共 9 個路口，座標是 (i·99, j·99) mm，i、j 都是 −1、0、1。編號寫成 `J(i,j)`，例如 `J(-1,1)`：
@@ -195,7 +220,7 @@ watchdog on (30 s, AON)                             ← setup() 一開始；進 
 ```
 
 FW 2.11 測試指令（序列埠送一行）：`wdt0`／`wdt1` 切一般／AON 看門狗，`hang N`（loop 裡 `delay` N 秒不餵狗）、
-`spin N`（忙等 N 秒）、`lock`（關中斷死迴圈），`wdtinfo`。開著 `tools/com_logger.ps1` 時，把指令寫進
+`spin N`（忙等 N 秒）、`lock`（關中斷死迴圈），`wdtinfo`；2.16 加 `camdead`（假裝鏡頭沒有影像，測試自救流程）。開著 `tools/com_logger.ps1` 時，把指令寫進
 `%LOCALAPPDATA%\fire_evac_comlog\send\COMx.txt` 就會送出。
 
 H5/H6/H7 會印 `H6 OLED online 2/2`、`[OLED 0x3D J(0,1)] -> E`、`link ok` 或 `link lost -> dark`。
