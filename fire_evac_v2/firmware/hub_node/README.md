@@ -89,6 +89,8 @@
   - `video_init_peri()`／`video_deinit_peri()`／`video_reset_fw()` 存在，但沒有文件，2.16 沒有用。
   - 推測是 sensor 的上電或 reset 時序：冷開機時 sensor 和 SoC 一起上電；`sys_reset` 時 sensor 一直有電，VOE 重新初始化就順利。要比對兩種開機的 `sensor status`／`fcs` 才能確認。
 
+12-01 **FW 2.17**（編譯通過，還沒上板）：1F 四個角落照 2.14 的 2F 修正，top 往順時針轉一格：J(-1,1) E→S、J(1,1) S→W、J(1,-1) W→N、J(-1,-1) N→E。使用者說 1F 的接法和 2F 一樣。十字臂和中心 J(0,0) 不變，其餘同 2.16。上板後要用 `/api/dirtest` 目視驗證。
+
 ## 1. 路口編號
 
 1F 井字型共 9 個路口，座標是 (i·99, j·99) mm，i、j 都是 −1、0、1。編號寫成 `J(i,j)`，例如 `J(-1,1)`：

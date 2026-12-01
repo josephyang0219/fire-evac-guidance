@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.16";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.17";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -105,14 +105,14 @@ using namespace evac;
 struct SlotOled { const char* slot; SlotConfig cfg; };
 const SlotOled OLED_MAP[] = {
   // 1F                    junction     bus         address            screen top
-  {"1N", OLED("J(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, E)},    // NW corner
+  {"1N", OLED("J(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, S)},    // NW corner (2.17: E->S, as 2F in 2.14)
   {"1N", OLED("J(0,1)",   Bus::Wire1, 0x3C,             S)},    // N cross-arm middle
   {"1N", OLED("J(0,0)",   Bus::Soft,  0x3C,             N)},    // centre: software I2C Pin18/19 (2.13: on the N board, as wired)
-  {"1E", OLED("J(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},    // NE corner
+  {"1E", OLED("J(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, W)},    // NE corner (2.17: S->W)
   {"1E", OLED("J(1,0)",   Bus::Wire1, 0x3C,             W)},    // E cross-arm middle
-  {"1S", OLED("J(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},    // SE corner (2.11: S->W, as-built hole)
+  {"1S", OLED("J(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, N)},    // SE corner (2.11: S->W, as-built hole; 2.17: W->N)
   {"1S", OLED("J(0,-1)",  Bus::Wire1, 0x3C,             N)},    // S cross-arm middle
-  {"1W", OLED("J(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},    // SW corner
+  {"1W", OLED("J(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, E)},    // SW corner (2.17: N->E)
   {"1W", OLED("J(-1,0)",  Bus::Wire1, 0x3C,             E)},    // W cross-arm middle
   // 2F: same layout (corners 0.5-1.75 mm further out, see wiring_8hub/README.md)
   {"2N", OLED("J2(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, S)},   // 2.14: E->S (12-01 photo test)
