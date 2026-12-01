@@ -132,6 +132,54 @@ def wiz_check(mac):
         WIZ["base"] = {}
 
 
+# Direction hysteresis (2026-12-01): with two near-equal routes (to the W and E stairs) the shortest path flips with every
+# small change in the detections, and J(1,-1) / J2(1,1) / J2(0,0) switched N<->W about once a second. Now a junction keeps
+# the direction it shows unless
+#   - the new one has been the best for HYST_HOLD_S without a break, and keeping the old costs more than HYST_TIE x best, or
+#   - safety: the old way is gone (blocked / no route / X) or costs more than HYST_URGENT x best -> switch at once.
+# dirtest (junc()) overrides afterwards, so it is not delayed.
+HYST_HOLD_S = 2.5
+HYST_TIE = 1.05        # keeping the old way costs at most 5 % more: not worth a change
+HYST_URGENT = 1.25     # keeping the old way costs 25 % more (smoke, fire, a blocked corridor): switch now
+HYST = {}              # node -> {"shown": (dir, via), "cand": dir or None, "since": t}
+
+
+def hop_dir(n, v):
+    """direction shown at junction n when the next hop is v (same rules as evac.plan)"""
+    fl, i, j = n
+    if isinstance(v, str):
+        a, b = E.EXITS[v]
+        return E.direction((i, j), b if (i, j) == a else a)
+    if v[0] != fl:
+        return "DOWN" if v[0] < fl else "UP"
+    return E.direction((i, j), v[1:])
+
+
+def steady_dirs(leds, dist, G):
+    now, inf, out = time.time(), float("inf"), {}
+    step = {}                           # step[n][v] = cost of walking n -> v (G edge u->v is walked v->u)
+    for u, es in G.items():
+        for v, w in es:
+            step.setdefault(v, {})[u] = min(w, step.get(v, {}).get(u, inf))
+    for n, (d, via) in leds.items():
+        h = HYST.get(n)
+        if h is None or h["shown"][0] == d or d == "X" or h["shown"][0] == "X":
+            HYST[n] = dict(shown=(d, via), cand=None, since=now); out[n] = (d, via); continue
+        old, best = h["shown"][0], dist.get(n, inf)
+        keep, keep_via = inf, None
+        for v, w in step.get(n, {}).items():
+            if hop_dir(n, v) == old and w + dist.get(v, inf) < keep:
+                keep, keep_via = w + dist.get(v, inf), v
+        if keep == inf or keep > best * HYST_URGENT:          # old way blocked or clearly worse: no delay
+            HYST[n] = dict(shown=(d, via), cand=None, since=now); out[n] = (d, via); continue
+        if h["cand"] != d:
+            h.update(cand=d, since=now)
+        if keep > best * HYST_TIE and now - h["since"] >= HYST_HOLD_S:
+            HYST[n] = dict(shown=(d, via), cand=None, since=now); out[n] = (d, via); continue
+        h["shown"] = (old, keep_via); out[n] = (old, keep_via)
+    return out
+
+
 def compute():
     global COV
     if COV is None:
@@ -155,7 +203,10 @@ def compute():
         if tool == "gate": s.update(gate=True, rate=1.0); s["items"].append(("gate", 1.0))
         if tool == "smoke": s["smoke"] = max(s["smoke"], 0.7)
     stairs = tuple(k for k, v in S["stairs"].items() if v)
-    leds, dist = E.plan(st, stairs_open=stairs, fire=ST.fire_estimate(st))
+    fire = ST.fire_estimate(st)
+    leds, dist = E.plan(st, stairs_open=stairs, fire=fire)
+    if not S["sim"]:                    # live boards only: scripted demo steps stay exact
+        leds = steady_dirs(leds, dist, E.build_graph(st, stairs, fire))
     people = []
     for pid, p in list(S["people"].items()):
         fl = p["floor"]; c = E.FLOORS[fl]["ringc"]

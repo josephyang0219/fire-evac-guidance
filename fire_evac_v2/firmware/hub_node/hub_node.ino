@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.18";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.19";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -126,7 +126,11 @@ const SlotOled OLED_MAP[] = {
   {"2W", OLED("J2(-1,0)",  Bus::Wire1, 0x3C,             E)},
 };
 const int N_MAP = sizeof(OLED_MAP) / sizeof(SlotOled);
-const unsigned long LINK_TIMEOUT_MS = 5000;   // no reply this long -> displays go dark (no stale arrow); 2.11: was 3 s at
+// FW 2.19 (12-01): 5 s -> 15 s. 23:23-23:33 336D logged 8 "link lost" in 10 min (OLEDs dark ~1.3 s each), most likely the
+// laptop radio switching between its 5 GHz uplink (ch149) and the 2.4 GHz hotspot (ch11): replies late or cut off. Now the
+// last direction stays up for LINK_TIMEOUT_MS without a complete reply, and a failed / cut-off POST is resent at once.
+// REBOOT_MS (60 s without a reply -> sys_reset) is unchanged.
+const unsigned long LINK_TIMEOUT_MS = 15000;  // no complete reply this long -> displays go dark (no stale arrow); 2.11: was 3 s at
                                               // 5 reports/s, now 5 s at 1/s (same as the server's 5 s "online" window)
 // Wi-Fi watchdog (FW 2.5, 2026-11-25): two boards dropped off the hotspot and never came back -- setup() was the only
 // place that joined Wi-Fi. Now: Wi-Fi down -> rejoin (at most every 5 s); still no server reply after REBOOT_MS -> reboot,
@@ -234,6 +238,14 @@ EvacOled oled;
 String mySlot = "?";                 // "?" = nothing received yet, so the first reply always runs defineSlot()
 unsigned long lastReply = 0;
 bool linkLost = false;
+unsigned long linkRetries = 0, linkRetryFails = 0;     // FW 2.19
+// a usable reply: has "slot" and the JSON object is closed (a reply cut off by the 2 KB buffer or a dropped link is not)
+bool replyComplete(const String& r) {
+  if (r.indexOf("\"slot\":") < 0) return false;
+  int e = r.length() - 1;
+  while (e >= 0 && (r[e] == ' ' || r[e] == 13 || r[e] == 10)) e--;   // CR, LF
+  return e >= 0 && r[e] == '}';
+}
 #ifdef Arduino_OTA_MODE
 unsigned long otaInfoAt = 0;          // next node-info report to the OTA server (0 = now)
 #endif
@@ -590,6 +602,13 @@ void loop() {
   }
   body += "]}";
   AT("POST detections"); String resp = httpPost(String("/api/dev/") + macStr + "/detections", "application/json", (const uint8_t*)body.c_str(), body.length());
+  if (!replyComplete(resp)) {                          // FW 2.19: no reply or cut off -> once more right away
+    wdtRefresh(); linkRetries++;
+    AT("POST detections (retry)"); resp = httpPost(String("/api/dev/") + macStr + "/detections", "application/json", (const uint8_t*)body.c_str(), body.length());
+    bool ok = replyComplete(resp); if (!ok) linkRetryFails++;
+    Serial.print("[LINK] reply missing/cut, resent: "); Serial.print(ok ? "ok" : "failed again");
+    Serial.print(" (retries "); Serial.print(linkRetries); Serial.print(", failed "); Serial.print(linkRetryFails); Serial.println(")");
+  }
 
   Sign before[MAX_OWN];
   for (int k = 0; k < N_OWN; k++) before[k] = oled.sign(k);
@@ -619,7 +638,7 @@ void loop() {
       lastSnap = millis();
     }
   }
-  if (millis() - lastReply > LINK_TIMEOUT_MS && !linkLost) { linkLost = true; oled.setAll(Sign::Off); Serial.println("link lost"); }
+  if (millis() - lastReply > LINK_TIMEOUT_MS && !linkLost) { linkLost = true; oled.setAll(Sign::Off); Serial.print("link lost ("); Serial.print(LINK_TIMEOUT_MS / 1000); Serial.println(" s without a complete reply)"); }
   if (WiFi.status() != WL_CONNECTED && millis() - lastWifiTry > WIFI_RETRY_MS) {    // dropped off the hotspot: rejoin
     lastWifiTry = millis();
     Serial.println("wifi lost, rejoining");
