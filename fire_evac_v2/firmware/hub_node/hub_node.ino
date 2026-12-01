@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.14";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.15";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -304,6 +304,10 @@ bool snapOn = false;                 // the console has a preview open for this 
 // at the same moment while previews were requested, the watchdog reset them and they hung again 11-17 s after every
 // boot ([STALL] ... at Camera.getImage). Same request here, but give up after SNAP_WAIT_MS; then no snapshots for
 // SNAP_PAUSE_MS, and none at all after SNAP_MAX_FAILS failures in a row (detections and OLEDs are what matter).
+// FW 2.15 (12-01): 19:02 a USB hub power cut rebooted 4 boards; 333A and 43C8 asked for a JPEG 2-4 s after boot (camera
+// start-up is slow: "hal_voe_send2voe too long ... cmd 0x206"), failed 3 times in a row (also 60 s and 120 s later) and
+// switched previews off for good. Now: no snapshot in the first SNAP_BOOT_MS; after a failure wait 60 s, doubling per
+// failure in a row up to SNAP_PAUSE_MAX_MS (5 min), never off for good; one success resets the count.
 // The needed members are private: explicit template instantiation may name them (C++ [temp.explicit] access rule).
 extern "C" void cameraSnapshot(void* p, int arg);       // cores/ambpro2/video_drv.h
 template <typename Tag, typename Tag::type M> struct Rob { friend typename Tag::type get(Tag) { return M; } };
@@ -316,9 +320,15 @@ template struct Rob<RobCtx, &MMFModule::_p_mmf_context>;
 template struct Rob<RobAddr, &Video::image_addr>;
 template struct Rob<RobLen, &Video::image_len>;
 const uint32_t SNAP_WAIT_MS = 1500;
-const unsigned long SNAP_PAUSE_MS = 60000;
-const int SNAP_MAX_FAILS = 3;
+const unsigned long SNAP_BOOT_MS = 20000;      // FW 2.15: camera still starting up
+const unsigned long SNAP_PAUSE_MS = 60000;     // first retry after a failure
+const unsigned long SNAP_PAUSE_MAX_MS = 300000;
 int snapFails = 0; unsigned long snapPausedAt = 0;
+unsigned long snapPause() {                    // 60 s, 120 s, 240 s, then 300 s
+  unsigned long p = SNAP_PAUSE_MS;
+  for (int k = 1; k < snapFails && p < SNAP_PAUSE_MAX_MS; k++) p *= 2;
+  return p < SNAP_PAUSE_MAX_MS ? p : SNAP_PAUSE_MAX_MS;
+}
 bool getImageTimed(int ch, uint32_t* addr, uint32_t* len) {
   volatile uint32_t* a = &(*get(RobAddr()))[ch];
   volatile uint32_t* l = &(*get(RobLen()))[ch];
@@ -490,14 +500,17 @@ void loop() {
     for (int k = 0; k < N_OWN; k++) oled.setIndex(k, blink && oled.sign(k) == Sign::Off ? Sign::Blocked : oled.sign(k), blink);
     snapOn = jInt(resp, "snap");
     AT("applyIsp"); if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
-    bool snapPaused = snapFails >= SNAP_MAX_FAILS || (snapFails && millis() - snapPausedAt < SNAP_PAUSE_MS);
+    bool snapPaused = millis() < SNAP_BOOT_MS || (snapFails && millis() - snapPausedAt < snapPause());
     if (snapOn && !snapPaused && millis() - lastSnap > SNAP_MS) {                 // snapshot only when the console asks
       AT("Camera.getImage"); uint32_t addr = 0, len = 0;
-      if (getImageTimed(CH_JPG, &addr, &len)) snapFails = 0;
+      if (getImageTimed(CH_JPG, &addr, &len)) {
+        if (snapFails) Serial.println("[SNAP] JPEG ok again");
+        snapFails = 0;
+      }
       else {
         snapFails++; snapPausedAt = millis();
         Serial.print("[SNAP] no JPEG in 1.5 s, fail "); Serial.print(snapFails);
-        Serial.println(snapFails >= SNAP_MAX_FAILS ? ", snapshots off until reboot" : ", retry in 60 s");
+        Serial.print(", retry in "); Serial.print(snapPause() / 1000); Serial.println(" s");
       }
       AT("POST frame"); if (len) { wdtRefresh(); httpPost(String("/api/dev/") + macStr + "/frame", "image/jpeg", (const uint8_t*)addr, len, SNAP_BUDGET_MS); }
       lastSnap = millis();
