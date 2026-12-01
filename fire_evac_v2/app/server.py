@@ -71,10 +71,11 @@ try:
 except Exception:
     pass
 # ---------- hotspot list (FW 2.20, 2026-12-02) ----------
+# Switched BY HAND only (user 2026-12-02: "不要自動切換"): a board joins the hotspot in use and nothing else.
 # Up to 3 hotspots, kept in app/hotspots.json (NOT in git: .git/info/exclude; it holds the passwords). The boards get the
 # list in the detections reply: "wifiv" = checksum of the list as sent, "wifi" = [["ssid","pass","host"],...] only while a
 # board reports another wifiv (so passwords go out once per change), "wgo" = switch counter. The list goes out with the
-# hotspot "in use" first; a board saves it to flash and on a new wgo rejoins entry 1. host = the laptop's address on that
+# hotspot "in use" first; a board saves it to flash and rejoins entry 1 when not on it. host = the laptop's address on that
 # hotspot ("" = the gateway = the laptop itself when it hosts the hotspot, e.g. the Windows hotspot 192.168.137.1).
 # Passwords never go into the state broadcast, the log or git: the console only sees has_pass.
 HOT_FILE = os.path.join(HERE, "hotspots.json")
@@ -85,12 +86,15 @@ _IPV4 = re.compile(r"^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3
 
 
 def hot_seed():
-    """first run: entry 1 = what the boards were compiled with (secrets.h on this laptop)"""
+    """first run: the list the boards were compiled with (secrets.h on this laptop), entry 1 in use"""
     try:
         t = open(SECRETS_H, encoding="utf-8").read()
         g = lambda k: (re.search(r'#define\s+' + k + r'\s+"([^"]*)"', t) or [None, ""])[1]
-        if g("WIFI_SSID"):
-            return [dict(ssid=g("WIFI_SSID"), pass_=g("WIFI_PASS"), host=g("EVAC_SERVER_IP"))]
+        out = [dict(ssid=g("WIFI_SSID"), pass_=g("WIFI_PASS"), host=g("EVAC_SERVER_IP"))] if g("WIFI_SSID") else []
+        for n in ("2", "3"):                       # FW 2.20 optional entries 2 and 3
+            if out and g("WIFI_SSID" + n):
+                out.append(dict(ssid=g("WIFI_SSID" + n), pass_=g("WIFI_PASS" + n), host=g("WIFI_HOST" + n)))
+        return out
     except Exception:
         pass
     return []

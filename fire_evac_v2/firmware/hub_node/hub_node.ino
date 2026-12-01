@@ -73,7 +73,7 @@
 #ifndef OTA_SERVER_PORT
 #define OTA_SERVER_PORT 3000
 #endif
-// FW 2.20: up to 3 hotspots (see "Wi-Fi list" further down). WIFI_SSID / WIFI_PASS = entry 1; WIFI_SSID2 / WIFI_PASS2 /
+// FW 2.20: up to 3 hotspots, switched by hand in the console only (see "Wi-Fi list" further down). WIFI_SSID / WIFI_PASS = entry 1; WIFI_SSID2 / WIFI_PASS2 /
 // WIFI_HOST2 and ..3 are optional. WIFI_HOSTn = the laptop's address on that hotspot ("" = the gateway, i.e. the laptop
 // itself when it hosts the hotspot). The console can replace the whole list at run time (saved in flash).
 #ifndef WIFI_HOST
@@ -83,7 +83,7 @@ char SERVER[16] = EVAC_SERVER_IP;       // FW 2.20: the laptop on the hotspot in
 const int   PORT = EVAC_SERVER_PORT;
 const char* FW = "2.20";               // bump for every OTA release: the OTA server checks it after the reboot
 extern int wlCur;                       // FW 2.20 Wi-Fi list (defined further down; used by the serial test commands)
-int wlNext(int k); void wlPrint(); void wlSwitch(int k, const char* why); const char* wlSsid();
+void wlPrint(); void wlSwitch(int k, const char* why); const char* wlSsid();
 #define WL_MAX 3                        // here, not with the rest: the Arduino builder puts its prototypes above the sketch's own code
 struct WlEntry { char ssid[33]; char pass[65]; char host[16]; };
 struct WlStore { uint32_t magic; uint32_t ver; WlEntry e[WL_MAX]; uint32_t crc; };
@@ -187,14 +187,13 @@ bool camFake = false;                    // FW 2.16 test: "camdead" = act as if 
 //   wdt0 / wdt1   switch to the normal / AON watchdog      hang N   loop() sleeps N s in delay() without refreshing
 //   spin N        loop() busy-waits N s (other tasks run)   lock     interrupts off + endless loop (hard lock)
 //   wdtinfo       which watchdog, uptime, boot reason
-//   wifi          (2.20) hotspot list (no passwords) and the one in use     wifinext  (2.20) go to the next hotspot now
+//   wifi          (2.20) hotspot list (no passwords) and the one in use
 //   camdead       (2.16) pretend the camera is dead: rescue 1 after 30 s, rescue 2 (sys_reset) 30 s later
 void testCmd(String c) {
   c.trim();
   int n = c.indexOf(' ') > 0 ? c.substring(c.indexOf(' ') + 1).toInt() : 15;
   if (c == "wdt0" || c == "wdt1") { wdtUse(c == "wdt1"); return; }
   if (c == "wifi") { wlPrint(); Serial.print("[WIFI] in use #"); Serial.print(wlCur + 1); Serial.print(" "); Serial.print(wlSsid()); Serial.print(", server "); Serial.println(SERVER); return; }
-  if (c == "wifinext") { wlSwitch(wlNext(wlCur < 0 ? 0 : wlCur), "serial command"); return; }
   if (c == "camdead") { camFake = true; Serial.println("[TEST] camdead: NN results ignored until reboot"); return; }
   if (c == "wdtinfo") {
     Serial.print("[TEST] wdt="); Serial.print(wdtAon); Serial.print(" up="); Serial.print(millis() / 1000);
@@ -546,12 +545,15 @@ void sendNodeInfo() {
 #endif
 
 // ---------- Wi-Fi list (FW 2.20, 2026-12-02): up to 3 hotspots ----------
-// Entries in priority order: boot tries 1, 2, 3, 1, ... until one joins. Running: Wi-Fi lost -> rejoin the same one
-// (WL_TRIES tries) and then the next; joined but no server reply over it for WL_SERVER_MS (laptop not on that hotspot,
-// wrong address) -> next. The console sends a new list in the detections reply ("wifiv" = its checksum, "wifi" =
-// [["ssid","pass","host"],...] only while the board reports another wifiv); the board keeps it in flash and reports
-// "ssid" / "wifiv" / "wl" (entry in use) in every report. "wgo" = the console's switch counter: when it changes the
-// board rejoins entry 1 (the console puts the chosen hotspot first). Passwords never go to the serial port.
+// MANUAL ONLY (user, 2026-12-02: "不要自動切換"): the board joins entry 1 and nothing else -- boot retries entry 1
+// until it joins, Wi-Fi lost -> rejoin entry 1, 60 s without the server -> reboot (as 2.19). It never moves to another
+// hotspot by itself. Entry 1 changes only through the console: it sends the list in the detections reply ("wifiv" =
+// its checksum, "wifi" = [["ssid","pass","host"],...] only while the board reports another wifiv) with the chosen
+// hotspot first; the board saves it to flash and, if entry 1 is not the hotspot it is on, rejoins entry 1 at once.
+// "wgo" = the console's switch counter (a new one also makes the board rejoin entry 1). Entries 2 and 3 are only kept
+// so the console can switch to them. A switch to a hotspot that cannot be joined leaves the boards offline until the
+// old one is back (same SSID/password as the new entry 1) or they are reflashed over USB. The board reports "ssid" /
+// "wifiv" / "wl" every second. Passwords never go to the serial port.
 // Flash: 0xFF0000 (last 64 KB block of the 16 MB NOR). Both SDK partition tables end at mp 0xFC0000 (OTA table: nn ends
 // at 0xF00000), so nothing else lives there; the SDK FlashMemory default (0xFD000) is inside fw1 and is NOT usable.
 #ifndef WIFI_SSID2
@@ -577,8 +579,6 @@ extern "C" {
 }
 const uint32_t WL_MAGIC = 0x57494649;            // "WIFI"
 const uint32_t WL_FLASH_ADDR = 0xFF0000;
-const int WL_TRIES = 2;                          // failed rejoins on one hotspot before the next
-const unsigned long WL_SERVER_MS = 25000;        // joined but no complete server reply this long -> next hotspot
 flash_t wlFlash;
 WlStore wl;
 int wlCur = 0, wlFails = 0, wgoSeen = -1;
@@ -591,7 +591,6 @@ uint32_t wlCrc(const WlStore& s) {               // FNV-1a over everything befor
   return h;
 }
 int wlCount() { int n = 0; for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0]) n++; return n; }
-int wlNext(int k) { for (int i = 1; i <= WL_MAX; i++) { int j = (k + i) % WL_MAX; if (wl.e[j].ssid[0]) return j; } return k; }
 void wlSet(WlStore& s, int k, const char* ssid, const char* pass, const char* host) {
   strncpy(s.e[k].ssid, ssid, 32); strncpy(s.e[k].pass, pass, 64); strncpy(s.e[k].host, host, 15);
 }
@@ -649,22 +648,16 @@ void wlSwitch(int k, const char* why) {          // leave the current hotspot fo
   Serial.print("[WIFI] switch to #"); Serial.print(k + 1); Serial.print(": "); Serial.println(why);
   WiFi.disconnect(); delay(200);
   lastWifiTry = millis(); wlFails = 0;
-  if (!wlJoin(k)) wlFails = 1;                   // the rejoin code in loop() carries on (and moves on after WL_TRIES)
+  if (!wlJoin(k)) wlFails = 1;                   // the rejoin code in loop() keeps retrying this one
 }
-// boot: 1, 2, 3, then the compiled entry 1 (in case a bad list was saved), round and round
+// boot: entry 1 only, until it joins (2.19 waited the same way for its one hotspot)
 void wlBootJoin() {
   wlFromFlash = wlLoad();
   if (!wlFromFlash) wlDefaults();
   wlPrint();
-  WlStore d; memset(&d, 0, sizeof d); wlSet(d, 0, WIFI_SSID, WIFI_PASS, WIFI_HOST);
-  bool fallback = true;
-  for (int k = 0; k < WL_MAX; k++) if (!strcmp(wl.e[k].ssid, d.e[0].ssid)) fallback = false;
-  for (;;) {
-    for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0]) { if (wlJoin(k)) return; delay(500); }
-    if (fallback) { if (wlJoinEntry(d.e[0], "compiled")) { wlCur = -1; return; } delay(500); }
-  }
+  while (!wlJoin(0)) { wdtRefresh(); delay(1000); }
 }
-const char* wlSsid() { return wlCur >= 0 ? wl.e[wlCur].ssid : WIFI_SSID; }
+const char* wlSsid() { return wl.e[wlCur].ssid; }
 // reads the JSON string starting at r[i] == '"' (the server refuses " and \ in names / passwords: no escapes)
 int jStrAt(const String& r, int i, char* out, int cap) {
   if (i < 0 || i >= (int)r.length() || r[i] != '"') return -1;
@@ -689,10 +682,11 @@ void wlFromReply(const String& r) {              // called with complete replies
       String cur = wlSsid();
       wl = t;
       bool ok = wlSave(); wlFromFlash = ok;
-      wlCur = -1;
+      wlCur = 0;
+      bool same = cur == wl.e[0].ssid;
       for (int k = 0; k < WL_MAX; k++) if (wl.e[k].ssid[0] && cur == wl.e[k].ssid) wlCur = k;
       Serial.print(ok ? "[WIFI] new list saved to flash: " : "[WIFI] new list, flash write FAILED: "); wlPrint();
-      if (wlCur < 0) { wlCur = 0; wlSwitch(0, "the hotspot in use is no longer on the list"); return; }
+      if (!same) { if (jHas(r, "wgo")) wgoSeen = jInt(r, "wgo"); wlSwitch(0, "console: new hotspot"); return; }
     }
   }
   if (jHas(r, "wgo")) {
@@ -701,21 +695,12 @@ void wlFromReply(const String& r) {              // called with complete replies
     else if (g != wgoSeen) { wgoSeen = g; if (wlCur != 0) wlSwitch(0, "console switch"); }
   }
 }
-// once per report: rejoin / next hotspot
+// once per report: Wi-Fi lost -> rejoin the hotspot in use (never another one)
 void wlCheck() {
-  if (WiFi.status() != WL_CONNECTED) {
-    if (millis() - lastWifiTry <= WIFI_RETRY_MS) return;
-    lastWifiTry = millis();
-    int k = wlCur < 0 ? 0 : wlCur;
-    if (wlFails >= WL_TRIES && wlCount() > 1) { k = wlNext(k); wlFails = 0; }
-    Serial.println("wifi lost, rejoining");
-    AT("WiFi.begin (rejoin)"); if (wlJoin(k)) wlFails = 0; else wlFails++;
-    return;
-  }
-  unsigned long since = lastReply > wlSince ? lastReply : wlSince;
-  if (wlCount() > 1 && millis() - since > WL_SERVER_MS) {
-    AT("WiFi next hotspot"); wlSwitch(wlNext(wlCur < 0 ? 0 : wlCur), "no server reply over this hotspot for 25 s");
-  }
+  if (WiFi.status() == WL_CONNECTED || millis() - lastWifiTry <= WIFI_RETRY_MS) return;
+  lastWifiTry = millis();
+  Serial.println("wifi lost, rejoining");
+  AT("WiFi.begin (rejoin)"); if (wlJoin(wlCur)) wlFails = 0; else wlFails++;
 }
 
 void setup() {
@@ -828,9 +813,8 @@ void loop() {
     }
   }
   if (millis() - lastReply > LINK_TIMEOUT_MS && !linkLost) { linkLost = true; oled.setAll(Sign::Off); Serial.print("link lost ("); Serial.print(LINK_TIMEOUT_MS / 1000); Serial.println(" s without a complete reply)"); }
-  AT("wlCheck"); wlCheck();            // FW 2.20: dropped off -> rejoin, then the next hotspot (WiFi.begin blocks; > WDT_MS = reset, which also rejoins)
-  // a minute without the server: start over (FW 2.20: +30 s per extra hotspot, so each gets its WL_SERVER_MS try first)
-  if (millis() - lastReply > REBOOT_MS + 30000UL * (wlCount() > 1 ? wlCount() - 1 : 0)) {
+  AT("wlCheck"); wlCheck();            // dropped off the hotspot: rejoin it (WiFi.begin blocks; > WDT_MS = reset, which also rejoins)
+  if (millis() - lastReply > REBOOT_MS) {                                        // a minute without the server: start over
     Serial.print("no server reply for "); Serial.print((millis() - lastReply) / 1000); Serial.println(" s, rebooting");
     delay(200);
     sys_reset();

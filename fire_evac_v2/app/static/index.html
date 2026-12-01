@@ -233,7 +233,7 @@ th{color:var(--muted);font-weight:500}
       </div>
     </div>
     <div class="card" id="wifiCard" style="grid-column:1/-1">
-      <h3>熱點設定 <span class="hint" style="font-weight:400">FW 2.20 起：板子記住最多 3 組熱點，目前這組連不上（或連上但找不到中控台 25 秒）就自動換下一組</span></h3>
+      <h3>熱點設定 <span class="hint" style="font-weight:400">FW 2.20 起：板子記住 3 組熱點，但只連「使用中」那一組，連不上就一直重試同一組，不會自己換；要換只能在這裡手動切換</span></h3>
       <div class="tw"><table><thead><tr><th>#</th><th>SSID</th><th>密碼</th><th title="筆電在這個熱點上的 IP。留空＝閘道，也就是筆電自己開的熱點（Windows 熱點 192.168.137.1）。手機熱點要填筆電連上手機後拿到的 IP">中控台位址</th><th>使用中</th><th></th></tr></thead><tbody id="wifiTbl"></tbody></table></div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px">
         <button class="btn primary" id="wifiSave">儲存清單</button>
@@ -774,8 +774,12 @@ function renderWifi(st){
     <td>${h.list[i] && h.use !== i ? `<button class="btn wUse" data-i="${i}">切換到這組</button>` : ""}</td></tr>`).join("");
   tb.querySelectorAll(".wUse").forEach(b => b.onclick = () => {
     const i = +b.dataset.i;
-    if (confirm(`讓所有板子改連「${h.list[i].ssid}」？
-筆電要已經連在那個熱點上，而且中控台位址要對，不然板子會連不到中控台、25 秒後再換回下一組。`))
+    if (confirm(`⚠ 讓所有板子改連「${h.list[i].ssid}」？
+
+板子不會自己換回來。如果這個熱點連不上（沒開、密碼錯、超過連線數上限），或筆電不在這個熱點上、中控台位址填錯，所有板子都會斷線，而且中控台無法再叫它們回來。
+要恢復只能：把原本的熱點「${h.list[h.use].ssid}」改成跟新熱點相同的 SSID 與密碼，或逐台用 USB 重燒。
+
+確定熱點已開、筆電已連上、中控台位址正確，再按確定。`))
       send({type:"wifi_use", i, force:document.getElementById("wifiForce").checked});
   });
 }
