@@ -165,7 +165,7 @@ def compute():
     step = dict(t=time.strftime("%M:%S", time.gmtime(time.time() - S["t0"])) if not S["sim"] else S["sim"][S["step"]]["t"], note=S["note"])
     js = ST.to_json(step, st, leds, online, people=people, net=net_stats())
     js["dets"] = {f"{k[0]}{k[1]}": v for k, v in S["dets"].items()}
-    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = E.junctions(leds); js["junctions2"] = E.junctions(leds, 2); js["displays"] = display_list()
+    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list()
     S["state"], S["leds"] = js, leds
     return js
 
@@ -274,7 +274,7 @@ async def dev_dets(mac: str, req: Request):
     if WIZ and WIZ.get("cool") and now > WIZ["cool"]:
         WIZ["cool"] = None; wiz_begin_step()
     await broadcast()
-    out = hub_leds(slot) if slot else {"leds": [], "junctions": E.junctions(S.get("leds") or {})}
+    out = hub_leds(slot) if slot else {"leds": [], "junctions": junc(S.get("leds") or {})}
     out.update(slot=slot or "", node=slot[1] if slot else "", blink=int(d.get("blink_until", 0) > now),
                snap=int(bool(WIZ) or d.get("snap_until", 0) > now or DS.wants_snap(mac)))
     out.update(dev_isp_reply(d))
@@ -314,11 +314,36 @@ async def dev_jpg(mac: str):
     return Response(d["frame"], media_type="image/jpeg") if d and d.get("frame") else Response(status_code=404)
 
 
+# 2026-12-01: OLED direction test. Every junction of both floors shows the same direction for a while, so each ceiling
+# OLED's top / mirroring can be checked by eye: with "N" every arrow must point to the model's north side, with "E" to
+# its east side (an E/W swap with N correct = mirrored). Start: POST /api/dirtest?dir=N&sec=60, or websocket
+# {"type":"dirtest","dir":"N","sec":60}; stop: dir=off. Only what is sent to the boards and the console changes.
+DIRTEST = {"dir": None, "until": 0.0}
+DIRTEST_OK = ("N", "S", "E", "W", "UP", "DOWN", "X")
+
+
+def dirtest_set(d, sec=60):
+    d = (d or "").upper()
+    if d in DIRTEST_OK:
+        DIRTEST.update(dir=d, until=time.time() + max(5, min(int(sec or 60), 600)))
+    else:
+        DIRTEST.update(dir=None, until=0.0)
+    return {"dir": DIRTEST["dir"], "left": max(0, round(DIRTEST["until"] - time.time()))}
+
+
+def junc(leds, floor=1):
+    """E.junctions(), but every dir replaced while a direction test runs"""
+    js = E.junctions(leds, floor)
+    if DIRTEST["dir"] and time.time() < DIRTEST["until"]:
+        js = [dict(j, dir=DIRTEST["dir"]) for j in js]
+    return js
+
+
 def hub_leds(hub):
     fl, c = int(hub[0]), hub[1]
     leds = S.get("leds") or {}
     # junctions: only this board's floor (1F ids "J(i,j)", 2F ids "J2(i,j)"); each board picks its own 2-3 from OLED_MAP
-    return {"leds": [leds.get((fl,) + ij, ("X", None))[0] for ij in HUB_LEDS[c]], "junctions": E.junctions(leds, fl)}
+    return {"leds": [leds.get((fl,) + ij, ("X", None))[0] for ij in HUB_LEDS[c]], "junctions": junc(leds, fl)}
 
 
 # 2026-11-18: the 3 display-only HUBs (H5/H6/H7, plan D) are dropped -- the 8 camera HUBs drive all 18 OLEDs
@@ -335,6 +360,13 @@ def display_list():
     return out
 
 
+@app.post("/api/dirtest")
+async def post_dirtest(dir: str = "", sec: int = 60):
+    out = dirtest_set(dir, sec)
+    await broadcast()
+    return JSONResponse(out)
+
+
 @app.get("/api/junctions")
 async def get_junctions(req: Request, node: str = "", seq: int = -1, fw: str = "", floor: int = 1):
     if node:                            # a display-only node (H5/H6/H7) polling: remember it as a heartbeat
@@ -342,7 +374,7 @@ async def get_junctions(req: Request, node: str = "", seq: int = -1, fw: str = "
         if d["seq"] is not None and seq > d["seq"] + 1:
             d["lost"] += seq - d["seq"] - 1
         d.update(n=d["n"] + 1, seq=seq, last=time.time(), fw=fw[:16], ip=req.client.host if req.client else "")
-    return JSONResponse({"junctions": E.junctions(S.get("leds") or {}, floor if floor in (1, 2) else 1)})
+    return JSONResponse({"junctions": junc(S.get("leds") or {}, floor if floor in (1, 2) else 1)})
 
 
 @app.get("/api/displays")
@@ -407,6 +439,8 @@ async def ws_ep(ws: WebSocket):
                 WIZ["i"] += 1; WIZ["cool"] = time.time() + 1.0
             elif t == "reset":
                 S["edits"].clear(); S["cams_off"].clear()
+            elif t == "dirtest":           # OLED direction test (see DIRTEST)
+                dirtest_set(m.get("dir"), m.get("sec", 60))
             await broadcast(now=t not in ("snap",))
     except WebSocketDisconnect:
         S["clients"].pop(ws, None); S["people"].pop(pid, None)

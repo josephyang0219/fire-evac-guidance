@@ -198,6 +198,20 @@ H5/H6/H7 會印 `H6 OLED online 2/2`、`[OLED 0x3D J(0,1)] -> E`、`link ok` 或
 
 ## 5. 驗證
 
+### OLED 方向測試（2026-12-01，`app/server.py` 的 `DIRTEST`）
+
+讓兩層所有路口同時顯示同一個方向，用眼睛檢查每塊 OLED 的 top 和鏡像有沒有設對：
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/dirtest?dir=N&sec=60"   # 全部指北 60 秒
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/dirtest?dir=E&sec=60"   # 全部指東
+Invoke-RestMethod -Method Post "http://127.0.0.1:8000/api/dirtest?dir=off"        # 結束，回到正常方向
+```
+
+- 指北時，每個箭頭都要指向模型實體的北側。轉了 90° 或 180° 的，是那塊的 top 設錯。
+- 指北正確、但指東時指向西的，是鏡像設錯（`ceiling` 旗標）。
+- 板子每秒收一次回覆，所以約 1 秒後才會切換。時間到了自動結束（5～600 秒）。websocket 也可以送 `{"type":"dirtest","dir":"N","sec":60}`。
+
 - 路線規則：`cd fire_evac_v2/sim && python junction_check.py`（需要 numpy）。共 8 種火、煙、障礙物配置，檢查每個路口：
   箭頭沒有指向牆或被封住的走廊；有其他路時不指向起火走廊；跟著箭頭走會到出口或樓梯，而且不會繞圈；
   只有真的無路可走才顯示 X。輸出在 `sim/junction_check_output.md`。
