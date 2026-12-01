@@ -17,7 +17,7 @@
   the 8 camera HUBs drive all 18 ceiling OLEDs (1F + 2F, 9 each), no display-only HUBs, no multiplexer:
     corner OLED  -> Bus::Wire0 0x3C (Pin3 SDA / Pin4 SCL)   enters the breadboard seat through the new side window
     cross-arm    -> Bus::Wire1 0x3C (Pin0 SDA / Pin1 SCL)   enters through the seat's inner window
-    centre       -> the S board's Bus::Soft 0x3C (Pin18 SDA / Pin19 SCL)  -> S boards drive 3, the others 2
+    centre       -> the N board's Bus::Soft 0x3C (Pin18 SDA / Pin19 SCL) -> N boards drive 3, the others 2 (2.13; was S)
   All 18 OLEDs keep the factory address 0x3C (no resoldering, 2026-11-23). All three buses are SOFTWARE I2C in
   EvacOled (2026-11-24): with camera + NN + SD running, the HAL hardware I2C never completed a transfer on the board
   (cause unknown), while software I2C worked (wire1_test v12, 18-29 ms per screen). Nothing in this sketch may touch
@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.12";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.13";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -84,12 +84,15 @@ const char* FW = "2.12";                // bump for every OTA release: the OTA s
 // FW 2.11 (2026-12-01): tops checked against the as-built table (115 repo, branch claude/oled-asbuilt da263b16,
 // oled_layout_8hub/OLED個別配置表.md): only the S seats differed -- SE corner S->W, centre S->N, both floors.
 // Corner = Wire0 Pin3/4 = the OLED on the camera's right, cross-arm = Wire1 Pin0/1 = the one in front (user, 12-01).
+// FW 2.13 (12-01): the centre OLED is wired to the N board's Pin18/19 (user: "2N ... 第三塊是中間位置，對應腳位 1819";
+// the as-built centre hole is on the north arm, (0,9)), not the S board. top stays N: it is the compass direction of
+// the screen's top edge in the floor plan, fixed by the hole, whichever board drives it. N boards 3 OLEDs, S boards 2.
 // software I2C pins per bus (Arduino pin numbers); the wiring is unchanged from the Wire/Wire1 days
 #define CORNER_SDA_PIN 3                // PE_4
 #define CORNER_SCL_PIN 4                // PE_3
 #define ARM_SDA_PIN 0                   // PF_2
 #define ARM_SCL_PIN 1                   // PF_1
-#define SOFT_SDA_PIN 18                 // PF_5, centre OLED on the S boards
+#define SOFT_SDA_PIN 18                 // PF_5, centre OLED on the N boards (2.13)
 #define SOFT_SCL_PIN 19                 // PF_6
 #ifndef EVAC_CORNER_ADDR
 #define EVAC_CORNER_ADDR 0x3C
@@ -101,21 +104,21 @@ const SlotOled OLED_MAP[] = {
   // 1F                    junction     bus         address            screen top
   {"1N", OLED("J(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, E)},    // NW corner
   {"1N", OLED("J(0,1)",   Bus::Wire1, 0x3C,             S)},    // N cross-arm middle
+  {"1N", OLED("J(0,0)",   Bus::Soft,  0x3C,             N)},    // centre: software I2C Pin18/19 (2.13: on the N board, as wired)
   {"1E", OLED("J(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},    // NE corner
   {"1E", OLED("J(1,0)",   Bus::Wire1, 0x3C,             W)},    // E cross-arm middle
   {"1S", OLED("J(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},    // SE corner (2.11: S->W, as-built hole)
   {"1S", OLED("J(0,-1)",  Bus::Wire1, 0x3C,             N)},    // S cross-arm middle
-  {"1S", OLED("J(0,0)",   Bus::Soft,  0x3C,             N)},    // centre: software I2C Pin18/19 (2.11: S->N, as-built)
   {"1W", OLED("J(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},    // SW corner
   {"1W", OLED("J(-1,0)",  Bus::Wire1, 0x3C,             E)},    // W cross-arm middle
   // 2F: same layout (corners 0.5-1.75 mm further out, see wiring_8hub/README.md)
   {"2N", OLED("J2(-1,1)",  Bus::Wire0, EVAC_CORNER_ADDR, E)},
   {"2N", OLED("J2(0,1)",   Bus::Wire1, 0x3C,             S)},
+  {"2N", OLED("J2(0,0)",   Bus::Soft,  0x3C,             N)},   // 2.13: centre on the N board
   {"2E", OLED("J2(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},
   {"2E", OLED("J2(1,0)",   Bus::Wire1, 0x3C,             W)},
   {"2S", OLED("J2(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},   // 2.11: S->W
   {"2S", OLED("J2(0,-1)",  Bus::Wire1, 0x3C,             N)},
-  {"2S", OLED("J2(0,0)",   Bus::Soft,  0x3C,             N)},   // 2.11: S->N
   {"2W", OLED("J2(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},
   {"2W", OLED("J2(-1,0)",  Bus::Wire1, 0x3C,             E)},
 };
@@ -266,6 +269,11 @@ void defineSlot(const String& slot) {
 #endif
   Serial.print("slot "); Serial.print(slot.length() ? slot : String("(none)"));
   Serial.print(", OLEDs "); Serial.print(ok); Serial.print("/"); Serial.println(N_OWN);
+  for (int k = 0; k < N_OWN; k++) {           // FW 2.13: which one did not answer (e.g. "OLED J2(0,0) Pin18/19: none")
+    Serial.print("OLED "); Serial.print(own[k].id);
+    Serial.print(own[k].bus == Bus::Wire0 ? " Pin3/4: " : own[k].bus == Bus::Wire1 ? " Pin0/1: " : " Pin18/19: ");
+    Serial.println(oled.online(k) ? "ok" : "none");
+  }
 }
 
 // log every display change on the serial port: [OLED J(1,1)] -> W
