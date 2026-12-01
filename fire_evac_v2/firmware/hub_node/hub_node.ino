@@ -75,7 +75,7 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.17";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.18";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
@@ -353,6 +353,11 @@ bool getImageTimed(int ch, uint32_t* addr, uint32_t* len) {
 // result for CAM_DEAD_MS, or SNAP_DEAD_FAILS previews in a row failed -> rescue 1: restart both camera channels; still
 // dead -> rescue 2: sys_reset(). At most these 2 per chain of boots: the count lives in an AON register (kept over
 // sys_reset and watchdog resets, 0 after power-up), and is cleared once the camera has run CAM_OK_MS.
+// FW 2.18 (12-01): 333A on 2.17 rebooted about once a minute (camera dead, NN never ran): the AON count most likely does
+// NOT survive sys_reset, so every boot started again at rescue 1 (30 s) + sys_reset (60 s). Not proven (no serial log).
+// Flash is no way out: the SDK FlashMemory area 0xFD000 lies inside fw1 (0x60000-0x460000). Now: sys_reset only when the
+// NN gives nothing (failed previews alone: one channel restart per boot), and never in the first CAM_RESET_MIN_UP_MS, so
+// even without a kept count it is at most one reboot per ~5 min; the AON count still stops it after 2 if it is kept.
 extern "C" int video_get_video_sensor_status(void);     // video_api.h (libarduino_sensor_sel.a): printed for diagnosis
 extern "C" int voe_boot_fsc_status(void);
 volatile uint32_t* const AON_SW_DBG1 = (volatile uint32_t*)0x40009058;   // AON_REG_AON_SW_DBG1, "SW use"
@@ -365,7 +370,8 @@ volatile uint32_t nnFrames = 0;
 uint32_t nnSeen = 0, nnRateBase = 0, nnLastRate = 0;
 unsigned long camLastFrame = 0, camOkSince = 0, nnRateAt = 0;
 int camRescues = 0;                            // this chain of boots (from AON_SW_DBG1)
-bool camGaveUp = false;
+bool camGaveUp = false, camRestarted = false;
+const unsigned long CAM_RESET_MIN_UP_MS = 300000;   // FW 2.18: no sys_reset in the first 5 min after boot
 void nnCountCb(std::vector<ObjectDetectionResult>) { nnFrames++; }
 int camRescueCount() { uint32_t v = *AON_SW_DBG1; return (v & 0xFFFF0000) == CAM_MAGIC ? (int)(v & 0xFF) : 0; }
 void camRescueSet(int n) { *AON_SW_DBG1 = n ? (CAM_MAGIC | (uint32_t)n) : 0; camRescues = n; }
@@ -374,6 +380,15 @@ void camDiag() {
   Serial.print(", fcs "); Serial.print(voe_boot_fsc_status());
   Serial.print(", NN results "); Serial.print(nnFrames);
   Serial.print(", rescues "); Serial.print(camRescues); Serial.print("/"); Serial.println(CAM_RESCUE_MAX);
+}
+void camRestartChannels() {
+  camRestarted = true;
+  Serial.println("[CAM] restarting camera channels (once per boot)");
+  Camera.channelEnd(CH_NN); Camera.channelEnd(CH_JPG);
+  wdtRefresh(); delay(500); wdtRefresh();
+  Camera.channelBegin(CH_JPG); Camera.channelBegin(CH_NN);
+  wdtRefresh();
+  camLastFrame = millis(); snapFails = 0;
 }
 void camCheck() {                              // once per report (1/s)
   unsigned long now = millis();
@@ -395,7 +410,19 @@ void camCheck() {                              // once per report (1/s)
     camOkSince = 0;
     if (now - camLastFrame < CAM_DEAD_MS && snapFails < SNAP_DEAD_FAILS) return;
   }
+  if (fresh) {                                 // NN fine, previews failing: FW 2.18 never reboots for that
+    if (!camRestarted) { Serial.print("[CAM] previews failing, NN ok; "); camDiag(); camRestartChannels(); }
+    else snapFails = 0;                        // keep retrying previews at the normal back-off, nothing more
+    return;
+  }
+  if (now - camLastFrame < CAM_DEAD_MS) return;  // NN quiet, but not for CAM_DEAD_MS yet
   if (camGaveUp) return;
+  bool wantReset = camRestarted && camRescues < CAM_RESCUE_MAX;
+  if (wantReset && now < CAM_RESET_MIN_UP_MS) {  // FW 2.18: no sys_reset in the first 5 min (bounds it even if the AON
+    static bool told = false;                    // count is lost over sys_reset)
+    if (!told) { told = true; Serial.println("[CAM] still dead after the channel restart; sys_reset waits until 5 min after boot"); }
+    return;
+  }
   Serial.print("[CAM] dead: "); Serial.print((now - camLastFrame) / 1000); Serial.print(" s without NN result, ");
   Serial.print(snapFails); Serial.print(" previews failed in a row; "); camDiag();
   if (camRescues >= CAM_RESCUE_MAX) {
@@ -403,14 +430,9 @@ void camCheck() {                              // once per report (1/s)
     Serial.println("[CAM] already rescued twice since power-up: giving up (power cycle or OTA reboot needed)");
     return;
   }
-  if (camRescues == 0) {
-    camRescueSet(1);                           // written first: a hang in here -> watchdog reset -> next time sys_reset
-    Serial.println("[CAM] rescue 1/2: restarting camera channels");
-    Camera.channelEnd(CH_NN); Camera.channelEnd(CH_JPG);
-    wdtRefresh(); delay(500); wdtRefresh();
-    Camera.channelBegin(CH_JPG); Camera.channelBegin(CH_NN);
-    wdtRefresh();
-    camLastFrame = millis(); snapFails = 0;
+  if (!camRestarted) {                         // rescue 1, at most once per boot
+    if (!camRescues) camRescueSet(1);          // written first: a hang in here -> watchdog reset -> next time sys_reset
+    camRestartChannels();
     return;
   }
   camRescueSet(camRescues + 1);
