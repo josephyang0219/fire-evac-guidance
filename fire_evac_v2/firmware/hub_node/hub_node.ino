@@ -75,12 +75,15 @@ const char* SSID = WIFI_SSID;
 const char* PASS = WIFI_PASS;
 const char* SERVER = EVAC_SERVER_IP;
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.11";                // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.12";                // bump for every OTA release: the OTA server checks it after the reboot
 
 // ---------- junction OLEDs: which displays this position drives (EDIT HERE) ----------
 // One row per OLED: slot = console position (1N 1E 1S 1W 2N ...) + an EvacOled SlotConfig whose id is the junction id the
 // server sends (1F "J(i,j)", 2F "J2(i,j)"). top = where the screen's top edge (= the pin header side) points, from
 // wiring_8hub/wiring_8hub.json; ceiling = true (mounted face down, seen from below). Verify top once mounted.
+// FW 2.11 (2026-12-01): tops checked against the as-built table (115 repo, branch claude/oled-asbuilt da263b16,
+// oled_layout_8hub/OLED個別配置表.md): only the S seats differed -- SE corner S->W, centre S->N, both floors.
+// Corner = Wire0 Pin3/4 = the OLED on the camera's right, cross-arm = Wire1 Pin0/1 = the one in front (user, 12-01).
 // software I2C pins per bus (Arduino pin numbers); the wiring is unchanged from the Wire/Wire1 days
 #define CORNER_SDA_PIN 3                // PE_4
 #define CORNER_SCL_PIN 4                // PE_3
@@ -100,9 +103,9 @@ const SlotOled OLED_MAP[] = {
   {"1N", OLED("J(0,1)",   Bus::Wire1, 0x3C,             S)},    // N cross-arm middle
   {"1E", OLED("J(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},    // NE corner
   {"1E", OLED("J(1,0)",   Bus::Wire1, 0x3C,             W)},    // E cross-arm middle
-  {"1S", OLED("J(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, S)},    // SE corner
+  {"1S", OLED("J(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},    // SE corner (2.11: S->W, as-built hole)
   {"1S", OLED("J(0,-1)",  Bus::Wire1, 0x3C,             N)},    // S cross-arm middle
-  {"1S", OLED("J(0,0)",   Bus::Soft,  0x3C,             S)},    // centre: software I2C Pin18/19
+  {"1S", OLED("J(0,0)",   Bus::Soft,  0x3C,             N)},    // centre: software I2C Pin18/19 (2.11: S->N, as-built)
   {"1W", OLED("J(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},    // SW corner
   {"1W", OLED("J(-1,0)",  Bus::Wire1, 0x3C,             E)},    // W cross-arm middle
   // 2F: same layout (corners 0.5-1.75 mm further out, see wiring_8hub/README.md)
@@ -110,9 +113,9 @@ const SlotOled OLED_MAP[] = {
   {"2N", OLED("J2(0,1)",   Bus::Wire1, 0x3C,             S)},
   {"2E", OLED("J2(1,1)",   Bus::Wire0, EVAC_CORNER_ADDR, S)},
   {"2E", OLED("J2(1,0)",   Bus::Wire1, 0x3C,             W)},
-  {"2S", OLED("J2(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, S)},
+  {"2S", OLED("J2(1,-1)",  Bus::Wire0, EVAC_CORNER_ADDR, W)},   // 2.11: S->W
   {"2S", OLED("J2(0,-1)",  Bus::Wire1, 0x3C,             N)},
-  {"2S", OLED("J2(0,0)",   Bus::Soft,  0x3C,             S)},
+  {"2S", OLED("J2(0,0)",   Bus::Soft,  0x3C,             N)},   // 2.11: S->N
   {"2W", OLED("J2(-1,-1)", Bus::Wire0, EVAC_CORNER_ADDR, N)},
   {"2W", OLED("J2(-1,0)",  Bus::Wire1, 0x3C,             E)},
 };
@@ -285,6 +288,40 @@ StreamIO videoStreamerNN(1, 1);
 // (FW 2.8: no WiFiClient any more -- POSTs go through hub_net.c)
 unsigned long seq = 0, lastSnap = 0;
 bool snapOn = false;                 // the console has a preview open for this board (reply "snap":1)
+// FW 2.11: snapshot with a time limit. The SDK's Camera.getImage() (VideoStream.cpp) asks for a JPEG and then waits in
+// while (image_addr == 0) delay(10) with NO time limit. 2026-11-29 22:36: 4 of 8 boards (405B 0280 404B 43C8) hung there
+// at the same moment while previews were requested, the watchdog reset them and they hung again 11-17 s after every
+// boot ([STALL] ... at Camera.getImage). Same request here, but give up after SNAP_WAIT_MS; then no snapshots for
+// SNAP_PAUSE_MS, and none at all after SNAP_MAX_FAILS failures in a row (detections and OLEDs are what matter).
+// The needed members are private: explicit template instantiation may name them (C++ [temp.explicit] access rule).
+extern "C" void cameraSnapshot(void* p, int arg);       // cores/ambpro2/video_drv.h
+template <typename Tag, typename Tag::type M> struct Rob { friend typename Tag::type get(Tag) { return M; } };
+struct RobModules { typedef MMFModule (Video::*type)[4]; friend type get(RobModules); };
+struct RobCtx { typedef mm_context_t* MMFModule::*type; friend type get(RobCtx); };
+struct RobAddr { typedef uint32_t (*type)[4]; friend type get(RobAddr); };
+struct RobLen { typedef uint32_t (*type)[4]; friend type get(RobLen); };
+template struct Rob<RobModules, &Video::videoModule>;
+template struct Rob<RobCtx, &MMFModule::_p_mmf_context>;
+template struct Rob<RobAddr, &Video::image_addr>;
+template struct Rob<RobLen, &Video::image_len>;
+const uint32_t SNAP_WAIT_MS = 1500;
+const unsigned long SNAP_PAUSE_MS = 60000;
+const int SNAP_MAX_FAILS = 3;
+int snapFails = 0; unsigned long snapPausedAt = 0;
+bool getImageTimed(int ch, uint32_t* addr, uint32_t* len) {
+  volatile uint32_t* a = &(*get(RobAddr()))[ch];
+  volatile uint32_t* l = &(*get(RobLen()))[ch];
+  *a = 0; *l = 0;
+  mm_context_t* ctx = (Camera.*get(RobModules()))[ch].*get(RobCtx());
+  cameraSnapshot(ctx->priv, 1);                          // as Video::getImage: 1 = mode, not the channel
+  unsigned long t0 = millis();
+  while (!*a || !*l) {
+    if (millis() - t0 > SNAP_WAIT_MS) { *addr = 0; *len = 0; return false; }
+    delay(10);
+  }
+  *addr = *a; *len = *l;
+  return true;
+}
 char macStr[13];
 
 // tiny helpers for the fixed-shape JSON reply (jHas: key present, so 0 can be told from "missing")
@@ -442,8 +479,15 @@ void loop() {
     for (int k = 0; k < N_OWN; k++) oled.setIndex(k, blink && oled.sign(k) == Sign::Off ? Sign::Blocked : oled.sign(k), blink);
     snapOn = jInt(resp, "snap");
     AT("applyIsp"); if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
-    if (snapOn && millis() - lastSnap > SNAP_MS) {                                // snapshot only when the console asks
-      AT("Camera.getImage"); uint32_t addr = 0, len = 0; Camera.getImage(CH_JPG, &addr, &len);
+    bool snapPaused = snapFails >= SNAP_MAX_FAILS || (snapFails && millis() - snapPausedAt < SNAP_PAUSE_MS);
+    if (snapOn && !snapPaused && millis() - lastSnap > SNAP_MS) {                 // snapshot only when the console asks
+      AT("Camera.getImage"); uint32_t addr = 0, len = 0;
+      if (getImageTimed(CH_JPG, &addr, &len)) snapFails = 0;
+      else {
+        snapFails++; snapPausedAt = millis();
+        Serial.print("[SNAP] no JPEG in 1.5 s, fail "); Serial.print(snapFails);
+        Serial.println(snapFails >= SNAP_MAX_FAILS ? ", snapshots off until reboot" : ", retry in 60 s");
+      }
       AT("POST frame"); if (len) { wdtRefresh(); httpPost(String("/api/dev/") + macStr + "/frame", "image/jpeg", (const uint8_t*)addr, len, SNAP_BUDGET_MS); }
       lastSnap = millis();
     }
