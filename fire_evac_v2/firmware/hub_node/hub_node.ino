@@ -403,12 +403,21 @@ bool getImageTimed(int ch, uint32_t* addr, uint32_t* len) {
 //     boards on one hub do not all draw their start-up current at once.
 // (3) power-up (no magic in the AON register) waits another 1.5 s first; a start that gives no NN result (fcs 0: after
 //     6 s, else 12 s) gets up to CAM_RESTART_TRIES channel restarts before the sys_reset path.
+// (4) user, 12-02: "unplug and plug back in must always start". 336D gives 0 NN results after a power-up, and only a
+//     sys_reset has ever brought such a camera back (channel restarts do not). So a power-up (AON register without
+//     the magic = the AON domain lost power; the AON count starts again at 0) now does a sys_reset 1.5 s after the
+//     top of setup(), before Wi-Fi and the camera, and the camera always starts on a warm boot. If that warm start
+//     still gives no NN result in 10 s, sys_reset again at once (no 5-min wait, no channel restarts), up to
+//     CAM_FAST_MAX boots in all; only after that the normal path (3 channel restarts, sys_reset ~every 5 min, no limit).
 // "cam" in the report: start / ok / retry / dead / snap. Every wait refreshes the 10 s AON watchdog.
 extern "C" int video_get_video_sensor_status(void);     // video_api.h (libarduino_sensor_sel.a): printed for diagnosis
 extern "C" int voe_boot_fsc_status(void);
 volatile uint32_t* const AON_SW_DBG1 = (volatile uint32_t*)0x40009058;   // AON_REG_AON_SW_DBG1, "SW use"
-// bits 31..16 magic (absent = power-up), 15..8 slot index + 1 (0 = unknown), 7..0 sys_resets for the camera
-const uint32_t CAM_MAGIC = 0xCA3E0000;
+// bits 31..24 magic (absent = power-up), 23..16 boots in the power-up fast chain (0 = none), 15..8 slot index + 1
+// (0 = unknown), 7..0 sys_resets for the camera. 2.16-2.21 wrote 0xCA3E00nn: field 23..16 = 0x3E is read as 0.
+const uint32_t CAM_MAGIC = 0xCA000000, CAM_MAGIC_MASK = 0xFF000000;
+const int CAM_FAST_MAX = 4;                    // FW 2.22: power-up chain: at most this many boots with a fast sys_reset
+const unsigned long CAM_FAST_DEAD_MS = 10000;  //   ... each after this long without an NN result
 const unsigned long CAM_DEAD_MS = 30000;       // camera was running: no NN result this long = dead
 const unsigned long CAM_BOOT_DEAD_MS = 12000;  // FW 2.22: after boot / a channel restart: no NN result this long = failed
 const unsigned long CAM_FCS0_DEAD_MS = 6000;   //   ... or this long when voe_boot_fsc_status() said 0
@@ -421,11 +430,32 @@ const unsigned long CAM_COLD_WAIT_MS = 1500, CAM_STAGGER_MS = 3000;   // FW 2.22
 volatile uint32_t nnFrames = 0;
 uint32_t nnSeen = 0, nnRateBase = 0, nnLastRate = 0;
 unsigned long camLastFrame = 0, camOkSince = 0, nnRateAt = 0;
-int camRescues = 0, camRestarts = 0, camSlotIdx = 0, camFcs = -1;
+int camRescues = 0, camRestarts = 0, camSlotIdx = 0, camFcs = -1, camFast = 0;
 bool camStarting = true, snapRestarted = false, camCold = false;
 const char* camState = "start";                // reported as "cam"
 void nnCountCb(std::vector<ObjectDetectionResult>) { nnFrames++; }
-void camAonWrite() { *AON_SW_DBG1 = CAM_MAGIC | ((uint32_t)(camSlotIdx & 0xFF) << 8) | (uint32_t)(camRescues & 0xFF); }
+void wdtDelay(unsigned long ms);
+void camAonWrite() {
+  *AON_SW_DBG1 = CAM_MAGIC | ((uint32_t)(camFast & 0xFF) << 16) | ((uint32_t)(camSlotIdx & 0xFF) << 8) | (uint32_t)(camRescues & 0xFF);
+}
+// FW 2.22: first thing in setup(). Power-up -> count 0, wait 1.5 s, sys_reset: the camera then starts on a warm boot.
+void camPowerUpCheck() {
+  uint32_t v = *AON_SW_DBG1;
+  camCold = (v & CAM_MAGIC_MASK) != CAM_MAGIC;
+  if (camCold) {
+    camRescues = 0; camSlotIdx = 0; camFast = 1;
+    camAonWrite();
+    Serial.print("[CAM] power-up (AON_SW_DBG1 0x"); Serial.print(v, HEX);
+    Serial.println(" has no magic): rescue count 0; sys_reset in 1.5 s so the camera starts on a warm boot");
+    wdtDelay(CAM_COLD_WAIT_MS);
+    sys_reset();
+  }
+  camRescues = (int)(v & 0xFF);
+  camSlotIdx = (int)((v >> 8) & 0xFF); if (camSlotIdx > 8) camSlotIdx = 0;
+  camFast = (int)((v >> 16) & 0xFF); if (camFast == 0x3E) camFast = 0;
+  camCold = camFast > 0;                       // this boot belongs to a power-up chain
+}
+void wdtDelay(unsigned long ms) { unsigned long t0 = millis(); while (millis() - t0 < ms) { wdtRefresh(); delay(50); } wdtRefresh(); }
 void camRescueSet(int n) { camRescues = n > 255 ? 255 : n; camAonWrite(); }
 int slotIndex(const String& s) {               // "1E".."2W" -> 1..8, 0 = not a slot
   if (s.length() != 2 || (s[0] != '1' && s[0] != '2')) return 0;
@@ -433,22 +463,15 @@ int slotIndex(const String& s) {               // "1E".."2W" -> 1..8, 0 = not a 
   return d < 0 ? 0 : (s[0] - '1') * 4 + d + 1;
 }
 void camSlotSave(const String& slot) { int i = slotIndex(slot); if (i != camSlotIdx) { camSlotIdx = i; camAonWrite(); } }
-void wdtDelay(unsigned long ms) { unsigned long t0 = millis(); while (millis() - t0 < ms) { wdtRefresh(); delay(50); } wdtRefresh(); }
-// FW 2.22: called just before Camera.videoInit(): power-up wait + stagger
+// FW 2.22: called just before Camera.videoInit(): 0-3 s stagger
 void camBootWait(uint8_t macLast) {
-  uint32_t v = *AON_SW_DBG1;
-  camCold = (v & 0xFFFF0000) != CAM_MAGIC;
-  camRescues = camCold ? 0 : (int)(v & 0xFF);
-  camSlotIdx = camCold ? 0 : (int)((v >> 8) & 0xFF);
-  if (camSlotIdx > 8) camSlotIdx = 0;
   unsigned long stag = (unsigned long)(camSlotIdx ? camSlotIdx - 1 : macLast % 8) * CAM_STAGGER_MS / 7;
-  unsigned long w = stag + (camCold ? CAM_COLD_WAIT_MS : 0);
-  Serial.print("[CAM] "); Serial.print(camCold ? "power-up" : "warm boot"); Serial.print(", stagger by ");
-  Serial.print(camSlotIdx ? "slot " : "MAC "); Serial.print(stag); Serial.print(" ms, camera starts in ");
-  Serial.print(w); Serial.print(" ms; camera sys_resets so far "); Serial.print(camRescues); Serial.print(" (AON_SW_DBG1 0x");
-  Serial.print(v, HEX); Serial.println(")");
-  camAonWrite();                               // magic in: a later sys_reset / watchdog reset counts as a warm boot
-  wdtDelay(w);
+  Serial.print("[CAM] warm boot"); if (camFast) { Serial.print(" "); Serial.print(camFast); Serial.print("/"); Serial.print(CAM_FAST_MAX); Serial.print(" after power-up"); }
+  Serial.print(", stagger by "); Serial.print(camSlotIdx ? "slot " : "MAC "); Serial.print(stag);
+  Serial.print(" ms; camera sys_resets so far "); Serial.print(camRescues); Serial.print(" (AON_SW_DBG1 0x");
+  Serial.print(*AON_SW_DBG1, HEX); Serial.println(")");
+  camAonWrite();                               // magic in (also over a 2.21 value): later resets count as warm boots
+  wdtDelay(stag);
 }
 void camDiag() {
   Serial.print("sensor status "); Serial.print(video_get_video_sensor_status());
@@ -474,6 +497,7 @@ void camCheck() {                              // once per report (1/s)
   if (fresh) {
     if (!camOkSince) camOkSince = now;
     camLastFrame = now; camStarting = false;
+    if (camFast) { camFast = 0; camAonWrite(); }   // power-up chain done: the camera runs
     camState = snapFails >= SNAP_DEAD_FAILS ? "snap" : "ok";
     static bool said = false;
     if (!said && now - camOkSince > 5000) { said = true; Serial.print("[CAM] ok, "); Serial.print(nnLastRate); Serial.print(" NN results/s, "); camDiag(); }
@@ -486,6 +510,17 @@ void camCheck() {                              // once per report (1/s)
     return;
   }
   camOkSince = 0;
+  if (camFast && camStarting) {                // FW 2.22: power-up chain: no NN result -> sys_reset at once
+    if (now - camLastFrame < CAM_FAST_DEAD_MS) return;
+    if (camFast < CAM_FAST_MAX) {
+      Serial.print("[CAM] power-up chain boot "); Serial.print(camFast); Serial.print(": no NN result in 10 s; ");
+      camDiag(); camFast++; camRescueSet(camRescues + 1);
+      Serial.println("[CAM] sys_reset now (power-up chain, no 5-min wait)");
+      camState = "retry"; delay(200); sys_reset();
+    }
+    camFast = 0; camAonWrite();                // chain used up: the normal path from here on
+    Serial.println("[CAM] power-up chain used up: channel restarts, then sys_reset ~every 5 min");
+  }
   unsigned long limit = !camStarting ? CAM_DEAD_MS : (camFcs == 0 ? CAM_FCS0_DEAD_MS : CAM_BOOT_DEAD_MS);
   if (now - camLastFrame < limit) return;
   if (camRestarts < CAM_RESTART_TRIES) {       // FW 2.22: a few channel restarts first (a start that failed, or a death)
@@ -753,6 +788,7 @@ void setup() {
   Serial.print("FW "); Serial.print(FW); Serial.print(", boot reason 0x"); Serial.print(bootReason, HEX);
   Serial.println((bootReason & 2) ? " = AON watchdog reset" : (bootReason & 1) ? " = normal watchdog reset" : "");
   wdtUse(HUB_WDT_AON, WDT_BOOT_MS);                    // FW 2.11: from the start, so a hang in setup() also resets
+  camPowerUpCheck();                                   // FW 2.22: power-up -> sys_reset in 1.5 s (camera on a warm boot)
   pinMode(LED_B, OUTPUT); pinMode(LED_G, OUTPUT); ledSet(false);   // FW 2.21: on-board LEDs off until 閃燈
   oled.setBusPins(Bus::Wire0, CORNER_SDA_PIN, CORNER_SCL_PIN);   // all software I2C (default; HAL is off)
   oled.setBusPins(Bus::Wire1, ARM_SDA_PIN, ARM_SCL_PIN);
@@ -765,7 +801,7 @@ void setup() {
 #ifdef Arduino_OTA_MODE
   ota.start_OTA_threads(OTA_SERVER_PORT, otaServer); // reports every ~4 s, listens on TCP 5000 for start_ota
 #endif
-  camBootWait(mac[5]);                                 // FW 2.22: power-up wait + 0-3 s stagger before camera / NPU
+  camBootWait(mac[5]);                                 // FW 2.22: 0-3 s stagger before camera / NPU
   Camera.configVideoChannel(CH_JPG, configJPG);
   Camera.configVideoChannel(CH_NN, configNN);
   Camera.videoInit();
