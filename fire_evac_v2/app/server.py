@@ -22,6 +22,7 @@ import uvicorn
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sim"))
 import evac as E, states as ST
 import dataset as DS                    # 錄製＋標記（實拍訓練資料），網頁 /label
+import stats as STAT                    # 條件辨識統計（鏡頭牆上方，光線 L1–L8 × 情境），captures/stats/
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # legacy: which junction LEDs each camera HUB drives (9 per floor, 2-3 per HUB); only used for the old "leds" field.
@@ -392,7 +393,7 @@ def compute():
     step = dict(t=time.strftime("%M:%S", time.gmtime(time.time() - S["t0"])) if not S["sim"] else S["sim"][S["step"]]["t"], note=S["note"])
     js = ST.to_json(step, st, leds, online, people=people, net=net_stats())
     js["dets"] = {f"{k[0]}{k[1]}": v for k, v in S["dets"].items()}
-    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list(); js["hotspots"] = hot_state()
+    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list(); js["hotspots"] = hot_state(); js["stats"] = STAT.live(); js["stats_last"] = S.get("stats_last")
     S["state"], S["leds"] = js, leds
     return js
 
@@ -496,6 +497,8 @@ async def dev_dets(mac: str, req: Request):
     d.update(last=now, fw=b.get("fw", ""), ip=req.client.host if req.client else "", dets=[list(x) for x in b.get("dets", [])][:30],
              rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"),   # FW 2.20: hotspot
              nn=b.get("nn"), cam=b.get("cam"), camr=b.get("camr"))   # FW 2.19 nn = NN results/s; FW 2.22 camera state
+    if STAT.RUN:                                    # 條件辨識統計：沒在統計時只有這個 if
+        STAT.on_report(mac, d, b, now)
     slot = d["slot"]
     if slot:
         ingest(slot, b)
@@ -539,6 +542,28 @@ async def dev_frame(mac: str, req: Request):
         wiz_check(mac)
         await broadcast()
     return {"ok": True}
+
+
+@app.get("/api/stats")
+async def get_stats():
+    """條件辨識統計的歷次結果（captures/stats/*.json，新的在前），以及正在跑的那段"""
+    return JSONResponse({"running": STAT.live(), "results": STAT.history()})
+
+
+@app.post("/api/stats/start")
+async def post_stats_start(light: str = "", scene: str = ""):
+    err = STAT.start(light, scene, DEV)
+    await broadcast()
+    return JSONResponse({"ok": not err, "error": err})
+
+
+@app.post("/api/stats/stop")
+async def post_stats_stop():
+    res, err = STAT.stop()
+    if res:
+        S["stats_last"] = res
+    await broadcast()
+    return JSONResponse({"ok": not err, "error": err, "result": res})
 
 
 @app.get("/api/devframe/{mac}.jpg")
@@ -674,6 +699,14 @@ async def ws_ep(ws: WebSocket):
                 S["edits"].clear(); S["cams_off"].clear()
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
                 dirtest_set(m.get("dir"), m.get("sec", 60))
+            elif t in ("stats_start", "stats_stop"):   # 條件辨識統計（stats.py）
+                if t == "stats_start":
+                    err = STAT.start(m.get("light"), m.get("scene"), DEV); res = None
+                else:
+                    res, err = STAT.stop()
+                    if res:
+                        S["stats_last"] = res
+                await ws.send_text(json.dumps({"type": "stats_msg", "ok": not err, "text": err or ("開始統計" if t == "stats_start" else f"已存檔 captures/stats/{res['file']}.json／.csv")}, ensure_ascii=False))
             elif t in ("wifi_save", "wifi_use"):   # hotspot list (FW 2.20), see HOT
                 err = hot_set(m.get("list")) if t == "wifi_save" else hot_switch(int(m.get("i", -1)), bool(m.get("force")))
                 await ws.send_text(json.dumps({"type": "wifi_msg", "ok": not err, "text": err or ("已儲存，在線板子下一次回報就收到" if t == "wifi_save" else "已切換，板子收到後改連這一組")}, ensure_ascii=False))

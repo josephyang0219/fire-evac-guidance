@@ -126,6 +126,11 @@ th{color:var(--muted);font-weight:500}
 .tile .cap b{font-family:var(--display);font-size:16px;font-weight:600;white-space:nowrap}
 .tile .cap .who{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
 .tile .cap button{font:inherit;font-size:11px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:5px;padding:1px 6px;cursor:pointer}
+.tile .stat{font-size:11px;color:var(--ink);padding:0 6px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .stat:empty{display:none}
+.statbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;margin:0 0 8px}
+.statbar input{font:inherit;width:12em;border:1px solid var(--line);border-radius:4px;padding:2px 6px;background:var(--panel);color:var(--ink)}
+#statTbl table{border-collapse:collapse;font-size:12px;margin:6px 0 10px}#statTbl th,#statTbl td{border:1px solid var(--line);padding:2px 6px;text-align:right}#statTbl td:first-child,#statTbl th:first-child{text-align:left}
 .tile .det{font-size:11px;color:var(--muted);padding:0 6px 5px;min-height:1.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile.empty .vid{background:repeating-linear-gradient(45deg,var(--panel2),var(--panel2) 8px,var(--panel) 8px,var(--panel) 16px);cursor:default}
 .tile.empty .msg{color:var(--muted)}
@@ -217,6 +222,14 @@ th{color:var(--muted);font-weight:500}
       <label for="wallConf">信心 ≥</label><select id="wallConf"><option value="0.25">25%</option><option value="0.4" selected>40%</option><option value="0.6">60%</option></select>
     </div>
   </header>
+  <div class="statbar" aria-label="條件辨識統計">
+    <b>條件辨識統計</b>
+    <label for="statLight">光線</label><select id="statLight"><option value="L1">L1 模型燈全開</option><option value="L2">L2 白天</option><option value="L3">L3 晚上室內燈</option><option value="L4">L4 很暗</option><option value="L5">L5 手電筒</option><option value="L6">L6 移動陰影</option><option value="L7">L7 開關燈</option><option value="L8">L8 OLED 箭頭</option></select>
+    <label for="statScene">情境</label><input id="statScene" placeholder="例：空場景、障礙＋跳棋" maxlength="40">
+    <button class="btn primary" id="statStart">開始統計</button><button class="btn" id="statStop" disabled>結束統計</button>
+    <span class="mono hint" id="statInfo"></span>
+  </div>
+  <div id="statTbl" class="tw"></div>
   <div class="wallgrid" id="wallGrid"></div>
   <div class="unassigned" id="wallFree" aria-label="未分配的板子"></div>
 </section>
@@ -849,7 +862,7 @@ function detSummary(dets){ const k = (dets || []).filter(d => d[5] >= WALL.conf)
   return Object.entries(n).map(([a, b]) => b > 1 ? `${a}×${b}` : a).join("、"); }
 function makeTile(slot){
   const t = document.createElement("div"); t.className = "tile empty"; if (slot) t.dataset.slot = slot;
-  t.innerHTML = `<div class="vid"><img alt="" hidden><canvas></canvas><div class="msg"></div></div><div class="cap"><b></b><span class="who"></span><button type="button" class="bBlink" title="讓這片板子的燈閃 6 秒，找出它實際裝在哪">閃燈</button><button type="button" class="bBig">放大</button></div><div class="det"></div>`;
+  t.innerHTML = `<div class="vid"><img alt="" hidden><canvas></canvas><div class="msg"></div></div><div class="cap"><b></b><span class="who"></span><button type="button" class="bBlink" title="讓這片板子的燈閃 6 秒，找出它實際裝在哪">閃燈</button><button type="button" class="bBig">放大</button></div><div class="det"></div><div class="stat"></div>`;
   const vid = t.querySelector(".vid");
   vid.onclick = () => wallClick(t);
   t.querySelector(".bBig").onclick = e => { e.stopPropagation(); if (t.dataset.mac) openDev(t.dataset.mac); else if (t.dataset.slot && S.cur) openCam(t.dataset.slot); };
@@ -919,9 +932,27 @@ function fillTile(t, d, slot){
   t.classList.toggle("sel", !!d && WALL.sel === d.mac); t.classList.toggle("target", !!WALL.sel && !!slot && (!d || d.mac !== WALL.sel));
   img.hidden = !has; t.querySelector(".det").textContent = online ? detSummary(dets) : "";
   t._dets = online ? dets : []; drawBoxes(cv, t._dets);
+  const sr = d && S.cur && S.cur.stats && S.cur.stats.boards[d.mac];   // 條件辨識統計：每格即時小字
+  t.querySelector(".stat").textContent = sr ? statLine(sr) : "";
+}
+// ---------- 條件辨識統計（server stats.py）----------
+const CLS_ZH = {cabinet:"櫃", boxes:"箱", furniture:"家具", rubble:"瓦礫", gate:"閘門", smoke:"煙", person:"人"};
+function statLine(r){ const c = Object.entries(r.cls || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => (CLS_ZH[k] || k) + " " + v).join("、");
+  return `有框 ${r.box_pct}%${c ? "｜" + c : ""}｜連續 ${r.runs}`; }
+function renderStats(st){
+  const run = st.stats, info = document.getElementById("statInfo"); if (!info) return;
+  document.getElementById("statStart").disabled = !!run; document.getElementById("statStop").disabled = !run;
+  info.textContent = run ? `統計中：${run.light} ${run.scene}｜${run.sec} 秒` : "";
+  const last = st.stats_last, box = document.getElementById("statTbl");
+  const key = last ? last.file : ""; if (box.dataset.key === key) return; box.dataset.key = key;
+  if (!last){ box.innerHTML = ""; return; }
+  const cls = last.classes.filter(c => last.boards.some(b => b.classes[c]));
+  box.innerHTML = `<div class="hint">上一段：${last.light} ${last.light_name}｜${esc(last.scene)}｜${last.start}，${last.sec} 秒｜檔案 captures/stats/${esc(last.file)}.json／.csv</div><table><thead><tr><th>板子</th><th>回報</th><th>有框</th><th>連續</th><th>亮度</th><th>離線秒</th><th>重開</th>${cls.map(c => `<th>${CLS_ZH[c] || c}（信心）</th>`).join("")}</tr></thead><tbody>${
+    last.boards.map(b => `<tr><td>${b.slot ? SLOT_NAMES[b.slot] || b.slot : "未分配"} ${esc(b.name)}</td><td>${b.reports}</td><td>${b.with_box}（${b.box_pct}%）</td><td>${b.runs}</td><td>${b.lum ?? "—"}</td><td>${b.offline_s}</td><td>${b.reboots}</td>${cls.map(c => { const v = b.classes[c]; return `<td>${v ? `${v.n}（${Math.round(v.conf * 100)}%）` : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table>`;
 }
 function updateWall(st){
   if (!WALL.built) buildWall(); if (!st) return;
+  renderStats(st);
   const devs = st.devices || [];
   if (WALL.sel && !devs.some(d => d.mac === WALL.sel)) WALL.sel = null;
   for (const [slot, t] of Object.entries(WALL.tiles)) fillTile(t, devs.find(d => d.slot === slot), slot);
@@ -964,7 +995,7 @@ function boot(){
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws"); S.ws = ws;
     ws.onopen = () => { S.live = true; document.getElementById("linktxt").textContent = "即時連線"; document.getElementById("linkdot").className = "dot ok"; };
     ws.onclose = () => { S.live = false; document.getElementById("linktxt").textContent = "連線中斷，重試中"; document.getElementById("linkdot").className = "dot bad"; setTimeout(boot, 2000); };
-    ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "wifi_msg"){ const e = document.getElementById("wifiMsg"); e.textContent = m.text; e.style.color = m.ok ? "" : "var(--bad, #c33)"; S.wifiKey = null; return; } if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
+    ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "stats_msg"){ toast(m.text); return; } if (m.type === "wifi_msg"){ const e = document.getElementById("wifiMsg"); e.textContent = m.text; e.style.color = m.ok ? "" : "var(--bad, #c33)"; S.wifiKey = null; return; } if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
       for (const [id, p] of S.people) if (!p.virtual) S.people.delete(id);
       for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); } };
   } catch (e) { document.getElementById("linktxt").textContent = "無法連線"; }
@@ -974,4 +1005,6 @@ document.getElementById("wifiSave").onclick = () => {
   const tr = [...document.querySelectorAll("#wifiTbl tr")];
   send({type:"wifi_save", list: tr.map(r => ({ssid:r.querySelector(".wSsid").value.trim(), pass:r.querySelector(".wPass").value, host:r.querySelector(".wHost").value.trim()}))});
 };
+document.getElementById("statStart").onclick = () => send({type:"stats_start", light:document.getElementById("statLight").value, scene:document.getElementById("statScene").value.trim()});
+document.getElementById("statStop").onclick = () => send({type:"stats_stop"});
 </script>

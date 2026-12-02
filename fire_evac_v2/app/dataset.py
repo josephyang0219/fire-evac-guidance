@@ -20,7 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.join(HERE, "captures")
+ROOT = os.path.join(HERE, "captures")   # captures/stats/ = 條件辨識統計（stats.py），不是錄製的組，下面列組時跳過
 CLASSES = ["cabinet", "boxes", "furniture", "rubble", "gate", "smoke", "person"]
 KINDS = {"empty": "空場景", "obstacle": "障礙物＋閘門", "smoke": "通煙", "other": "其他"}
 PRE_CONF = 0.4                      # 板上模型的框，信心 ≥ 0.4 才當預標
@@ -116,7 +116,7 @@ def _set_summary(sid):
 
 def _find_set(name):
     for sid in sorted(os.listdir(ROOT), reverse=True):
-        if os.path.isdir(os.path.join(ROOT, sid)) and not sid.startswith("_"):
+        if os.path.isdir(os.path.join(ROOT, sid)) and not sid.startswith("_") and sid != "stats":
             if _jload(os.path.join(ROOT, sid, "meta.json"), {}).get("name") == name:
                 return sid
     return None
@@ -194,7 +194,7 @@ async def rec_mark(req: Request):
 # ---------------------------------------------------------------- 瀏覽與標記
 @router.get("/api/rec/sets")
 async def rec_sets():
-    out = [_set_summary(s) for s in sorted(os.listdir(ROOT), reverse=True) if os.path.isdir(os.path.join(ROOT, s)) and not s.startswith("_")]
+    out = [_set_summary(s) for s in sorted(os.listdir(ROOT), reverse=True) if os.path.isdir(os.path.join(ROOT, s)) and not s.startswith("_") and s != "stats"]
     return dict(sets=out, classes=CLASSES, kinds=KINDS)
 
 
@@ -310,7 +310,7 @@ async def rec_export(req: Request):
     os.makedirs(out)
     n = nb = 0; per = {c: 0 for c in CLASSES}; rows = []; groups = []; used = set()
     for sid in sorted(os.listdir(ROOT)):
-        if sid.startswith("_") or not os.path.isdir(os.path.join(ROOT, sid)) or (only and sid not in only):
+        if sid.startswith("_") or sid == "stats" or not os.path.isdir(os.path.join(ROOT, sid)) or (only and sid not in only):
             continue
         lab = _jload(os.path.join(ROOT, sid, "labels.json"), {})
         meta = _jload(os.path.join(ROOT, sid, "meta.json"), {})
