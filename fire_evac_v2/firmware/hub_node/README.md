@@ -428,3 +428,7 @@ python fire_evac_v2/tools/build_hub_node.py --ota  --config-file <yaml>    # OTA
 - 手機熱點多半有連線數上限（常見 5–10 台），而且筆電也要連上去。
 - 筆電同一張網卡同時連上游又開熱點，會在 5 GHz／2.4 GHz 之間切換而斷訊。
 - 熱點要用 2.4 GHz、WPA2。
+
+## FW 2.21：閃燈也閃板載 LED（2026-12-02，編譯通過，尚未上板）
+
+中控台按「閃燈」（維持 6 秒）時，除了 OLED 閃爍，板載藍、綠 LED（variant.h：`LED_B` = D26、`LED_G` = D25，不是 OLED 用的腳）也會每 0.25 秒亮滅一次，方便找出每台板子的實際位置。回覆 blink=0，或 2.5 秒沒收到 blink=1，LED 就關掉。主迴圈不會因此等待。

@@ -12,7 +12,7 @@
     slot/node  position assigned in the console ("" = not assigned yet -> displays show "waiting")
     junctions  1F: one direction per junction J(i,j) at (i*99, j*99) mm, dir = N/S/E/W/UP/DOWN/X
     leds       old per-board LED list, still sent for compatibility; this sketch no longer uses it
-    blink      1 = flash the displays (console "閃燈" button, to find this board physically)
+    blink      1 = flash the displays (console "閃燈" button, to find this board physically); FW 2.21: also the on-board LEDs
     snap       1 = also upload a JPEG snapshot (console preview / "遮鏡頭指認" wizard)
 
   Which junction OLEDs a board drives is the OLED_MAP table below (by slot), not the server. Layout (2026-11-18, wiring_8hub/):
@@ -81,7 +81,7 @@
 #endif
 char SERVER[16] = EVAC_SERVER_IP;       // FW 2.20: the laptop on the hotspot in use (set by wlJoin)
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.20";               // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.21";               // bump for every OTA release: the OTA server checks it after the reboot
 extern int wlCur;                       // FW 2.20 Wi-Fi list (defined further down; used by the serial test commands)
 void wlPrint(); void wlSwitch(int k, const char* why); const char* wlSsid();
 #define WL_MAX 3                        // here, not with the rest: the Arduino builder puts its prototypes above the sketch's own code
@@ -244,6 +244,18 @@ void serialCmd() {
   }
 }
 unsigned long lastPost = 0;
+// FW 2.21 (2026-12-02): "閃燈" also blinks the on-board LEDs (variant.h: LED_B = D26 blue, LED_G = D25 green; not an OLED
+// pin), so a board can be found by its LED. Toggled every LED_BLINK_MS from the top of loop() (no delay); stops when a
+// reply says blink 0, or LED_HOLD_MS after the last reply that said blink 1 (no reply = no stale blinking).
+const unsigned long LED_BLINK_MS = 250, LED_HOLD_MS = 2500;
+unsigned long ledUntil = 0, ledToggledAt = 0;
+bool ledOn = false;
+void ledSet(bool on) { ledOn = on; digitalWrite(LED_B, on ? HIGH : LOW); digitalWrite(LED_G, on ? HIGH : LOW); }
+void ledTick() {
+  if (!ledUntil) return;
+  if ((long)(millis() - ledUntil) >= 0) { ledUntil = 0; ledSet(false); return; }
+  if (millis() - ledToggledAt >= LED_BLINK_MS) { ledToggledAt = millis(); ledSet(!ledOn); }
+}
 
 #define MAX_OWN 4
 SlotConfig own[MAX_OWN]; int N_OWN = 0;       // this slot's displays (EvacOled keeps a pointer to this array)
@@ -710,6 +722,7 @@ void setup() {
   Serial.print("FW "); Serial.print(FW); Serial.print(", boot reason 0x"); Serial.print(bootReason, HEX);
   Serial.println((bootReason & 2) ? " = AON watchdog reset" : (bootReason & 1) ? " = normal watchdog reset" : "");
   wdtUse(HUB_WDT_AON, WDT_BOOT_MS);                    // FW 2.11: from the start, so a hang in setup() also resets
+  pinMode(LED_B, OUTPUT); pinMode(LED_G, OUTPUT); ledSet(false);   // FW 2.21: on-board LEDs off until 閃燈
   oled.setBusPins(Bus::Wire0, CORNER_SDA_PIN, CORNER_SCL_PIN);   // all software I2C (default; HAL is off)
   oled.setBusPins(Bus::Wire1, ARM_SDA_PIN, ARM_SCL_PIN);
   oled.setBusPins(Bus::Soft, SOFT_SDA_PIN, SOFT_SCL_PIN);
@@ -757,6 +770,7 @@ void loop() {
   wdtRefresh();                         // FW 2.8: loop() stuck for WDT_MS -> hardware reset
   loopBeat = millis(); AT("loop top");
   serialCmd();                          // FW 2.11: watchdog test commands (testCmd)
+  ledTick();                            // FW 2.21: on-board LED blink (閃燈), runs every pass, never waits
 #ifdef Arduino_OTA_MODE
   AT("otaInLoop"); if (otaInLoop()) { delay(100); return; }    // updating: banner stays, no detections, Wi-Fi left to the download
   AT("sendNodeInfo"); sendNodeInfo();
@@ -793,6 +807,8 @@ void loop() {
     if (!slot.length() || n >= N_OWN) { lastReply = millis(); linkLost = false; } // a cut-off reply doesn't count
     bool blink = jInt(resp, "blink");                                            // "閃燈": current sign blinks
     for (int k = 0; k < N_OWN; k++) oled.setIndex(k, blink && oled.sign(k) == Sign::Off ? Sign::Blocked : oled.sign(k), blink);
+    if (blink) ledUntil = millis() + LED_HOLD_MS;                                // FW 2.21: on-board LEDs blink too (ledTick)
+    else if (ledUntil) { ledUntil = 0; ledSet(false); }
     snapOn = jInt(resp, "snap");
     AT("wifi list"); if (replyComplete(resp)) wlFromReply(resp);                              // FW 2.20: hotspot list / console switch
     AT("applyIsp"); if (jHas(resp, "ispv")) applyIsp(resp);                                     // FW 2.9: only when "ispv" changed (sent last, so a cut-off reply is skipped)
