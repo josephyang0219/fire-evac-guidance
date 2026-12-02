@@ -849,7 +849,11 @@ void setup() {
   oled.setBusPins(Bus::Wire0, CORNER_SDA_PIN, CORNER_SCL_PIN);   // all software I2C (default; HAL is off)
   oled.setBusPins(Bus::Wire1, ARM_SDA_PIN, ARM_SCL_PIN);
   oled.setBusPins(Bus::Soft, SOFT_SDA_PIN, SOFT_SCL_PIN);
-  wlBootJoin();                                        // FW 2.20: hotspots 1, 2, 3 in turn until one joins
+  // FW 2.23: EVERY boot -- power-up (cold), the 2.22 cold-boot sys_reset, camera-rescue sys_reset, watchdog, 60 s reboot --
+  // joins the compiled home (6267) only. A try lives in RAM (wlTry / wgo) and is gone after any reset; flash only holds
+  // entries 2-3 and entry 1 is overwritten with the compiled home (wlHome). The first reply's wgo is only remembered,
+  // never acted on, so a pending console try cannot pull a freshly booted board away. Unplug/replug = back on 6267.
+  wlBootJoin();
   wdtRefresh();
   byte mac[6]; WiFi.macAddress(mac);
   sprintf(macStr, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
