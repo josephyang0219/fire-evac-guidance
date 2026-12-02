@@ -130,6 +130,8 @@ th{color:var(--muted);font-weight:500}
 .tile.empty .vid{background:repeating-linear-gradient(45deg,var(--panel2),var(--panel2) 8px,var(--panel) 8px,var(--panel) 16px);cursor:default}
 .tile.empty .msg{color:var(--muted)}
 .tile.offline .vid img{filter:grayscale(1) brightness(.45)}
+.tile.camstop .vid img{filter:grayscale(1) brightness(.6)}
+.tile.camstop .msg{color:#ffb4a8;font-weight:600;font-size:14px}
 .tile.over{outline:3px dashed var(--stair);outline-offset:-3px}
 .tile.sel{outline:3px solid var(--stair);outline-offset:-3px}
 .tile.target .vid::after{content:"放到這裡";position:absolute;inset:auto 6px 6px auto;background:var(--stair);color:#fff;font-size:12px;padding:2px 8px;border-radius:999px}
@@ -901,7 +903,8 @@ function fillTile(t, d, slot){
     t.querySelector(".who").textContent = (slot ? d.mac.slice(-4) + " · " : "") + (online ? (d.fps ? d.fps + " 次/秒" : "在線") + sig(d) + upTxt(d) : (d.age == null ? "未連線" : `離線 ${Math.round(d.age)} 秒`));
     t.querySelector(".who").title = t.querySelector(".who").textContent;
     t.querySelector(".bBlink").hidden = !online; t.querySelector(".bBig").hidden = false;
-    msg.textContent = !online ? (d.age == null ? "等待連線" : "離線：多半是斷了 Wi-Fi（目前韌體只在開機時連線，不會自己重連），按板子的 RST 重開") : (has ? "" : "等待畫面…");
+    msg.textContent = !online ? (d.age == null ? "等待連線" : "離線：多半是斷了 Wi-Fi（目前韌體只在開機時連線，不會自己重連），按板子的 RST 重開")
+      : d.cam_stop ? `鏡頭停${d.cam === "retry" ? "（板子正在重開鏡頭）" : d.camr ? `（已自救 ${d.camr} 次）` : ""}` : (has ? "" : "等待畫面…");
   } else {
     delete t.dataset.mac; t.draggable = false; t.querySelector(".bBlink").hidden = true;
     const c = slot && S.cur && (S.cur.cams || []).find(x => x.id === slot);
@@ -912,6 +915,7 @@ function fillTile(t, d, slot){
     } else { msg.textContent = WALL.sel ? "" : "拖曳板子畫面到這裡"; t.querySelector(".who").textContent = "沒有板子"; t.querySelector(".bBig").hidden = true; }
   }
   t.classList.toggle("empty", !d && !online); t.classList.toggle("offline", !!d && !online);
+  t.classList.toggle("camstop", !!d && online && !!d.cam_stop);   // FW 2.22: 鏡頭停
   t.classList.toggle("sel", !!d && WALL.sel === d.mac); t.classList.toggle("target", !!WALL.sel && !!slot && (!d || d.mac !== WALL.sel));
   img.hidden = !has; t.querySelector(".det").textContent = online ? detSummary(dets) : "";
   t._dets = online ? dets : []; drawBoxes(cv, t._dets);

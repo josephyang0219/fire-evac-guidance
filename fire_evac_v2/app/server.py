@@ -249,6 +249,22 @@ def dev_assign(mac, slot):
     dev_save()
 
 
+CAM_STALE_S = 10   # FW 2.22: previews asked for, but no new picture this long -> 「鏡頭停」
+
+
+def cam_stopped(d, now):
+    """FW 2.22: the camera of an online board looks stopped: it reports nn=0 (no NN result for 5 s; FW 2.19+, not in
+    the first 15 s after boot), says "dead"/"retry" itself, or previews have been asked for over 10 s and none came."""
+    if now - d["last"] >= 5:
+        return False
+    if d.get("cam") in ("dead", "retry"):
+        return True
+    if d.get("nn") == 0 and (d.get("up") or 0) > 15:
+        return True
+    asked = now - d.get("snap_last", 0) < 5 and now - d.get("snap_from", now) > CAM_STALE_S
+    return asked and now - max(d.get("frame_t", 0), d.get("snap_from", 0)) > CAM_STALE_S
+
+
 def dev_list():
     now = time.time()
     # dets: this board's latest boxes [cls, cx, cy, w, h, conf] (normalised), also for unassigned boards -> camera wall overlay
@@ -256,7 +272,8 @@ def dev_list():
                  fps=d["fps"], fw=d["fw"], ip=d["ip"], lum=None if d["lum"] is None else round(d["lum"]), blink=d.get("blink_until", 0) > now,
                  dets=d.get("dets", []) if now - d["last"] < 5 else [], frame=bool(d.get("frame")),
                  rssi=d.get("rssi"), up=d.get("up"), boots=d.get("boots", 0), isp=d.get("isp") or {},
-                 ssid=d.get("ssid"), wl=d.get("wl"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version())
+                 ssid=d.get("ssid"), wl=d.get("wl"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version(),
+                 nn=d.get("nn"), cam=d.get("cam"), camr=d.get("camr"), cam_stop=cam_stopped(d, now))
             for m, d in sorted(DEV.items(), key=lambda kv: (kv[1]["slot"] or "9", kv[0]))]
 
 
@@ -477,7 +494,8 @@ async def dev_dets(mac: str, req: Request):
     if b.get("up") is not None and d.get("up") is not None and b["up"] + 5 < d["up"]:
         d["boots"] = d.get("boots", 0) + 1          # uptime went backwards: the board rebooted since its last report
     d.update(last=now, fw=b.get("fw", ""), ip=req.client.host if req.client else "", dets=[list(x) for x in b.get("dets", [])][:30],
-             rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"))   # FW 2.20: hotspot
+             rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"),   # FW 2.20: hotspot
+             nn=b.get("nn"), cam=b.get("cam"), camr=b.get("camr"))   # FW 2.19 nn = NN results/s; FW 2.22 camera state
     slot = d["slot"]
     if slot:
         ingest(slot, b)
@@ -487,6 +505,10 @@ async def dev_dets(mac: str, req: Request):
     out = hub_leds(slot) if slot else {"leds": [], "junctions": junc(S.get("leds") or {})}
     out.update(slot=slot or "", node=slot[1] if slot else "", blink=int(d.get("blink_until", 0) > now),
                snap=int(bool(WIZ) or d.get("snap_until", 0) > now or DS.wants_snap(mac)))
+    if out["snap"]:                                 # FW 2.22: when previews are asked for, note since when (cam_stopped)
+        if now - d.get("snap_last", 0) > 5:
+            d["snap_from"] = now
+        d["snap_last"] = now
     out.update(hot_reply(d))                        # FW 2.20: hotspot list (before ispv, which stays last)
     out.update(dev_isp_reply(d))
     return JSONResponse(out)
