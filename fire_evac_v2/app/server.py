@@ -72,17 +72,22 @@ try:
 except Exception:
     pass
 # ---------- hotspot list (FW 2.20, 2026-12-02) ----------
-# Switched BY HAND only (user 2026-12-02: "不要自動切換"): a board joins the hotspot in use and nothing else.
+# FW 2.23 (user 2026-12-02: "以 6267 為基準，可以試其他熱點，失敗也一定要能連回 6267"): entry 1 is HOME (secrets.h WIFI_SSID,
+# compiled into the boards). "試連" sends wgo+1 and "wtry" = entry 1..3: a board leaves home for it and must reach this
+# server over it within 90 s, else it goes back home and reports why ("wres": ok / nossid / badpass / noserver / lost,
+# "wressid"). Away from home 60 s without a reply -> home. A reboot always starts at home. FW 2.20-2.22 boards ignore
+# "wtry": a new wgo just sends them home (entry 1), so they can never be stranded by this either.
 # Up to 3 hotspots, kept in app/hotspots.json (NOT in git: .git/info/exclude; it holds the passwords). The boards get the
 # list in the detections reply: "wifiv" = checksum of the list as sent, "wifi" = [["ssid","pass","host"],...] only while a
-# board reports another wifiv (so passwords go out once per change), "wgo" = switch counter. The list goes out with the
-# hotspot "in use" first; a board saves it to flash and rejoins entry 1 when not on it. host = the laptop's address on that
+# board reports another wifiv (so passwords go out once per change), "wgo" = switch counter. The list goes out in table
+# order (home first); a board saves it to flash. host = the laptop's address on that
 # hotspot ("" = the gateway = the laptop itself when it hosts the hotspot, e.g. the Windows hotspot 192.168.137.1).
 # Passwords never go into the state broadcast, the log or git: the console only sees has_pass.
 HOT_FILE = os.path.join(HERE, "hotspots.json")
 SECRETS_H = os.path.join(HERE, "..", "firmware", "hub_node", "secrets.h")
 HOT_MAX = 3
 HOT = dict(list=[], use=0, go=0)
+HOME = None              # FW 2.23: the compiled home SSID (secrets.h WIFI_SSID); entry 1 must be this one
 _IPV4 = re.compile(r"^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$")
 
 
@@ -91,6 +96,8 @@ def hot_seed():
     try:
         t = open(SECRETS_H, encoding="utf-8").read()
         g = lambda k: (re.search(r'#define\s+' + k + r'\s+"([^"]*)"', t) or [None, ""])[1]
+        global HOME
+        HOME = g("WIFI_SSID") or None
         out = [dict(ssid=g("WIFI_SSID"), pass_=g("WIFI_PASS"), host=g("EVAC_SERVER_IP"))] if g("WIFI_SSID") else []
         for n in ("2", "3"):                       # FW 2.20 optional entries 2 and 3
             if out and g("WIFI_SSID" + n):
@@ -102,12 +109,13 @@ def hot_seed():
 
 
 def hot_load():
+    seed = hot_seed()                           # also sets HOME
     try:
         h = json.load(open(HOT_FILE, encoding="utf-8"))
         HOT.update(list=[dict(ssid=e["ssid"], pass_=e.get("pass", ""), host=e.get("host", "")) for e in h.get("list", [])][:HOT_MAX],
                    use=int(h.get("use", 0)), go=int(h.get("go", 0)))
     except FileNotFoundError:
-        HOT["list"] = hot_seed()
+        HOT["list"] = seed
         if HOT["list"]:
             hot_save()
     except Exception as e:
@@ -122,12 +130,8 @@ def hot_save():
 
 
 def hot_sent():
-    """the list as the boards get it: the one in use first, then the others in table order"""
-    L = HOT["list"]
-    if not L:
-        return []
-    order = [HOT["use"]] + [i for i in range(len(L)) if i != HOT["use"]]
-    return [[L[i]["ssid"], L[i]["pass_"], L[i]["host"]] for i in order]
+    """the list as the boards get it, in table order (FW 2.23: entry 1 = home; the try target goes in "wtry")"""
+    return [[e["ssid"], e["pass_"], e["host"]] for e in HOT["list"]]
 
 
 def hot_version():
@@ -174,7 +178,7 @@ def hot_state():
     on, ok = hot_boards()
     old = sum(1 for d in DEV.values() if time.time() - d["last"] < 5 and d.get("wifiv") is None)
     return dict(list=[dict(ssid=e["ssid"], host=e["host"], has_pass=bool(e["pass_"])) for e in HOT["list"]], use=HOT["use"],
-                ver=hot_version(), go=HOT["go"], online=len(on), updated=ok, old_fw=old, laptop_ips=laptop_ips())
+                ver=hot_version(), go=HOT["go"], online=len(on), updated=ok, old_fw=old, laptop_ips=laptop_ips(), home=HOME)
 
 
 def hot_reply(d):
@@ -182,7 +186,7 @@ def hot_reply(d):
     if d.get("wifiv") is None or not HOT["list"]:
         return {}
     ver = hot_version()
-    out = {"wifiv": ver, "wgo": HOT["go"]}
+    out = {"wifiv": ver, "wgo": HOT["go"], "wtry": HOT["use"] + 1}   # FW 2.23: wtry = entry to try on a new wgo
     if d["wifiv"] != ver:
         out["wifi"] = hot_sent()
     return out
@@ -209,6 +213,8 @@ def hot_set(rows):
         new.append(dict(ssid=ssid, pass_=pw, host=host))
     if not new:
         return "至少要留一組熱點"
+    if HOME and new[0]["ssid"] != HOME:
+        return f"第 1 組必須是 {HOME}（板子內建的家，連不上別組時一定回這組）"
     HOT["list"] = new
     HOT["use"] = next((i for i, e in enumerate(new) if e["ssid"] == cur), 0)
     hot_save()
@@ -216,8 +222,8 @@ def hot_set(rows):
 
 
 def hot_switch(i, force=False):
-    """console "切換到這組": only once every online FW 2.20 board has the current list (so none is left without the new
-    hotspot's password when the old one goes off). Then the chosen one goes first and wgo counts up."""
+    """console "試連這組" (FW 2.23): only once every online FW 2.20+ board has the current list (so each knows the target's
+    password). Then wgo counts up and "wtry" points at entry i; i = 0 sends every board home."""
     if not 0 <= i < len(HOT["list"]):
         return "沒有這一組"
     on, ok = hot_boards()
@@ -273,7 +279,7 @@ def dev_list():
                  fps=d["fps"], fw=d["fw"], ip=d["ip"], lum=None if d["lum"] is None else round(d["lum"]), blink=d.get("blink_until", 0) > now,
                  dets=d.get("dets", []) if now - d["last"] < 5 else [], frame=bool(d.get("frame")),
                  rssi=d.get("rssi"), up=d.get("up"), boots=d.get("boots", 0), isp=d.get("isp") or {},
-                 ssid=d.get("ssid"), wl=d.get("wl"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version(),
+                 ssid=d.get("ssid"), wl=d.get("wl"), wres=d.get("wres"), wressid=d.get("wressid"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version(),
                  nn=d.get("nn"), cam=d.get("cam"), camr=d.get("camr"), cam_stop=cam_stopped(d, now))
             for m, d in sorted(DEV.items(), key=lambda kv: (kv[1]["slot"] or "9", kv[0]))]
 
@@ -495,7 +501,7 @@ async def dev_dets(mac: str, req: Request):
     if b.get("up") is not None and d.get("up") is not None and b["up"] + 5 < d["up"]:
         d["boots"] = d.get("boots", 0) + 1          # uptime went backwards: the board rebooted since its last report
     d.update(last=now, fw=b.get("fw", ""), ip=req.client.host if req.client else "", dets=[list(x) for x in b.get("dets", [])][:30],
-             rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"),   # FW 2.20: hotspot
+             rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"), wres=b.get("wres"), wressid=b.get("wressid"),   # FW 2.20: hotspot
              nn=b.get("nn"), cam=b.get("cam"), camr=b.get("camr"))   # FW 2.19 nn = NN results/s; FW 2.22 camera state
     if STAT.RUN:                                    # 條件辨識統計：沒在統計時只有這個 if
         STAT.on_report(mac, d, b, now)
