@@ -182,6 +182,8 @@ th{color:var(--muted);font-weight:500}
     <div class="toolbar">
       <span class="lbl">點地圖時：</span>
       <div class="seg" role="group" aria-label="點地圖工具" id="tools"></div>
+      <button type="button" id="freezeBtn" aria-pressed="false" title="把兩層樓所有路口目前的逃生方向固定在 OLED 上（拍照、驗證用）；再按一次恢復即時。30 分鐘後自動恢復" style="font:inherit;border:1px solid var(--ink);border-radius:8px;background:transparent;color:var(--ink);padding:6px 12px;cursor:pointer">定格逃生方向</button>
+      <span class="lbl" id="freezeInfo"></span>
     </div>
     <div class="maps">
       <div class="map"><header><h2>2F</h2><small class="hint" id="f2sum"></small></header><svg id="map2" viewBox="-135 -135 270 270" aria-label="二樓平面圖"></svg></div>
@@ -971,6 +973,15 @@ function updateWall(st){
   none.hidden = !!un.length;
   document.getElementById("wallHint").textContent = WALL.sel ? "已選取一片板子：點要放的位置（點自己取消）。" : "每台板子的即時畫面並排；拖曳畫面到位置上就能指派（或先點畫面、再點位置）。位置有人就互換。";
 }
+// 定格逃生方向（2026-12-04）：伺服器把兩層樓路口方向固定住，OLED 和地圖都不再變，再按一次恢復
+function renderFreeze(fz){
+  const b = document.getElementById("freezeBtn"), info = document.getElementById("freezeInfo"); if (!b) return;
+  const on = !!(fz && fz.on); S.freezeOn = on;
+  b.setAttribute("aria-pressed", on ? "true" : "false"); b.textContent = on ? "解除定格（恢復即時）" : "定格逃生方向";
+  b.style.background = on ? "#c0392b" : "transparent"; b.style.color = on ? "#fff" : "var(--ink)"; b.style.borderColor = on ? "#c0392b" : "var(--ink)";
+  info.textContent = on ? `已定格（${fz.since} 起，${Math.ceil(fz.left / 60)} 分後自動恢復）` : "";
+}
+document.getElementById("freezeBtn").onclick = () => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({type:"freeze", on: !S.freezeOn})); };
 // 即時更新：每 1 秒抓一次在線板子的最新快照（上一張還沒載完就跳過），每 5 秒請板子再上傳 15 秒的快照；
 // 鏡頭牆不在畫面上、分頁在背景時都不抓也不要求（FW 2.8 板子最多每 2 秒上傳 1 張；12-04 起預設勾選）
 setInterval(() => {
@@ -1006,7 +1017,7 @@ function boot(){
     ws.onclose = () => { S.live = false; document.getElementById("linktxt").textContent = "連線中斷，重試中"; document.getElementById("linkdot").className = "dot bad"; setTimeout(boot, 2000); };
     ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "stats_msg"){ toast(m.text); return; } if (m.type === "wifi_msg"){ const e = document.getElementById("wifiMsg"); e.textContent = m.text; e.style.color = m.ok ? "" : "var(--bad, #c33)"; S.wifiKey = null; return; } if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
       for (const [id, p] of S.people) if (!p.virtual) S.people.delete(id);
-      for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); } };
+      for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); renderFreeze(m.state.freeze); } };
   } catch (e) { document.getElementById("linktxt").textContent = "無法連線"; }
 }
 boot();

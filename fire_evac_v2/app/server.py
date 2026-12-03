@@ -402,7 +402,7 @@ def compute():
     step = dict(t=time.strftime("%M:%S", time.gmtime(time.time() - S["t0"])) if not S["sim"] else S["sim"][S["step"]]["t"], note=S["note"])
     js = ST.to_json(step, st, leds, online, people=people, net=net_stats())
     js["dets"] = {f"{k[0]}{k[1]}": v for k, v in S["dets"].items()}
-    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list(); js["hotspots"] = hot_state(); js["stats"] = STAT.live(); js["stats_last"] = S.get("stats_last")
+    js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["freeze"] = freeze_state(); js["displays"] = display_list(); js["hotspots"] = hot_state(); js["stats"] = STAT.live(); js["stats_last"] = S.get("stats_last")
     S["state"], S["leds"] = js, leds
     return js
 
@@ -624,9 +624,34 @@ def dirtest_set(d, sec=60):
     return {"dir": DIRTEST["dir"], "left": max(0, round(DIRTEST["until"] - time.time()))}
 
 
+# 2026-12-04: freeze ("定格逃生方向"). The console can hold every junction's current direction (both floors) so the
+# OLEDs keep showing the evacuation route while it is photographed; detections keep coming in but the arrows do not
+# change until released. Start: POST /api/freeze?on=1 (or websocket {"type":"freeze","on":true}); stop: on=0.
+# Safety cap: released by itself after 30 minutes. dirtest still wins while it runs.
+FREEZE = {"on": False, "until": 0.0, "at": 0.0, "js": {}}
+
+
+def freeze_set(on):
+    if on:
+        leds = S.get("leds") or {}
+        FREEZE.update(on=True, at=time.time(), until=time.time() + 1800, js={1: E.junctions(leds, 1), 2: E.junctions(leds, 2)})
+    else:
+        FREEZE.update(on=False, until=0.0, js={})
+    return freeze_state()
+
+
+def freeze_state():
+    if FREEZE["on"] and time.time() >= FREEZE["until"]:
+        FREEZE.update(on=False, until=0.0, js={})
+    return {"on": FREEZE["on"], "since": time.strftime("%H:%M:%S", time.localtime(FREEZE["at"])) if FREEZE["on"] else None,
+            "left": max(0, round(FREEZE["until"] - time.time())) if FREEZE["on"] else 0}
+
+
 def junc(leds, floor=1):
-    """E.junctions(), but every dir replaced while a direction test runs"""
+    """E.junctions(), but every dir replaced while a direction test runs, or held while frozen"""
     js = E.junctions(leds, floor)
+    if freeze_state()["on"] and FREEZE["js"].get(floor):
+        js = [dict(j) for j in FREEZE["js"][floor]]
     if DIRTEST["dir"] and time.time() < DIRTEST["until"]:
         js = [dict(j, dir=DIRTEST["dir"]) for j in js]
     return js
@@ -651,6 +676,13 @@ def display_list():
         out[n] = dict(online=False, age=None, loss=0.0, n=0, ip="", fw="") if not d else             dict(online=now - d["last"] < 5, age=round(now - d["last"], 1), loss=round(100 * d["lost"] / max(1, d["n"] + d["lost"]), 1),
                  n=d["n"], ip=d["ip"], fw=d["fw"])
     return out
+
+
+@app.post("/api/freeze")
+async def post_freeze(on: int = 1):
+    out = freeze_set(bool(on))
+    await broadcast()
+    return JSONResponse(out)
 
 
 @app.post("/api/dirtest")
@@ -732,6 +764,8 @@ async def ws_ep(ws: WebSocket):
                 WIZ["i"] += 1; WIZ["cool"] = time.time() + 1.0
             elif t == "reset":
                 S["edits"].clear(); S["cams_off"].clear()
+            elif t == "freeze":            # 定格逃生方向 (see FREEZE)
+                freeze_set(bool(m.get("on")))
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
                 dirtest_set(m.get("dir"), m.get("sec", 60))
             elif t in ("stats_start", "stats_stop"):   # 條件辨識統計（stats.py）
