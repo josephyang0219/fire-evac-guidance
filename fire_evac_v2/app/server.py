@@ -388,7 +388,7 @@ def compute():
     campeople = cam_people()
     E.crowd_count(st, [(p["floor"], p["x"], p["y"]) for p in list(S["people"].values()) + campeople])   # 人流分流
     stairs = tuple(k for k, v in S["stairs"].items() if v)
-    fire = ST.fire_estimate(st)
+    fire = S.get("fire_manual") or ST.fire_estimate(st)     # 2026-12-04: a fire point set on the console map wins
     leds, dist = E.plan(st, stairs_open=stairs, fire=fire)
     if not S["sim"]:                    # live boards only: scripted demo steps stay exact
         leds = steady_dirs(leds, dist, E.build_graph(st, stairs, fire))
@@ -739,6 +739,8 @@ async def ws_ep(ws: WebSocket):
                 S["people"][pid] = dict(name=m.get("name", "手機 " + pid[-3:]), role=m["role"], floor=m["floor"], x=m["x"], y=m["y"])
             elif t == "edit":
                 S["edits"][m["seg"]] = m["tool"]
+            elif t == "fire":              # console "設定起火點": used by the planner (OLEDs follow), until reset
+                S["fire_manual"] = dict(floor=int(m["floor"]), x=float(m["x"]), y=float(m["y"]), conf=1.0, manual=True)
             elif t == "cam":
                 (S["cams_off"].discard if m["online"] else S["cams_off"].add)(m["id"])
             elif t == "stair":
@@ -763,7 +765,7 @@ async def ws_ep(ws: WebSocket):
             elif t == "wizard_skip" and WIZ:
                 WIZ["i"] += 1; WIZ["cool"] = time.time() + 1.0
             elif t == "reset":
-                S["edits"].clear(); S["cams_off"].clear()
+                S["edits"].clear(); S["cams_off"].clear(); S.pop("fire_manual", None)
             elif t == "freeze":            # 定格逃生方向 (see FREEZE)
                 freeze_set(bool(m.get("on")))
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
