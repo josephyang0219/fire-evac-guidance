@@ -459,6 +459,7 @@ const UP = "scale(1,-1)";
 const heatColor = r => r < .3 ? "var(--h1)" : r < .6 ? "var(--h2)" : "var(--h3)";
 // glyphs are drawn in screen orientation (y down) around 0,0 so the legend and the map share them
 const G = {
+  ring(p){ el("circle", {r:11.5, fill:"none", stroke:"var(--exit-l)", "stroke-width":1.6, "pointer-events":"none"}, p); },
   sign(p, d){ const g = el("g", {}, p);
     el("rect", {x:-7.5, y:-7.5, width:15, height:15, rx:3.5, fill:"var(--sign)", stroke:d === "X" ? "#3a4048" : (d === "DOWN" || d === "UP") ? "var(--stair-l)" : "var(--exit-l)", "stroke-width":1.3}, g);
     if (d === "X"){}
@@ -552,6 +553,9 @@ function drawFloor(st, fl){
   for (const t of Object.keys(st.stairs)){ const [dx, dy] = stairDoor(st, fl, t); G.stair(place(Lr.fixture, dx+Math.sign(dx)*8, dy), S.ov.stairs[t]); }
   // LED signs
   for (const i of [-1,0,1]) for (const j of [-1,0,1]){ const [x, y] = jpos(st, fl, i, j); G.sign(place(Lr.sign, x, y), st.leds[`${fl},${i},${j}`]); }
+  // 2026-12-04: center junction with all 4 arms passable (not blocked, smoke <= 20%) -> ring = can go any direction
+  { const arms = segs.filter(s => (s.a[0] === 0 && s.a[1] === 0) || (s.b[0] === 0 && s.b[1] === 0));
+    if (arms.length === 4 && arms.every(s => !blocked(s) && s.smoke <= .2)){ const [x, y] = jpos(st, fl, 0, 0); G.ring(place(Lr.sign, x, y)); } }
   if (st.fire && st.fire.floor === fl) G.fire(place(Lr.fire, st.fire.x, st.fire.y));
   // cameras: only the small body is clickable
   for (const cm of st.cams){ if (cm.floor !== fl) continue; const ang = Math.atan2(cm.y, -cm.x)*180/Math.PI;
@@ -768,7 +772,7 @@ document.getElementById("copyState").onclick = async () => { const st = S.cur; c
   item("煙霧預測擴散", sv => { const p = el("pattern", {id:"lgP", width:5, height:5, patternUnits:"userSpaceOnUse", patternTransform:"rotate(-45)"}, el("defs", {}, sv)); el("rect", {width:1.6, height:5, fill:"var(--smoke)"}, p); el("rect", {x:-10, y:-6, width:20, height:12, rx:2, fill:"url(#lgP)"}, sv); });
   item("撤離方向", sv => { el("path", {d:"M-10,0H10", class:"flow"}, sv); el("path", {d:"M3,-3L6,0L3,3", class:"chev"}, sv); });
   item("我的路線", sv => el("path", {d:"M-10,0H10", class:"myroute"}, sv));
-  item("燈號：方向", sv => G.sign(sv, "E")); item("燈號：下樓", sv => G.sign(sv, "DOWN")); item("燈號全暗：無路可走", sv => G.sign(sv, "X"));
+  item("燈號：方向", sv => G.sign(sv, "E")); item("燈號：下樓", sv => G.sign(sv, "DOWN")); item("燈號全暗：無路可走", sv => G.sign(sv, "X")); item("圓圈：中央四向皆可通行", sv => { G.sign(sv, "E"); G.ring(sv); });
   item("出口", sv => G.exit(sv)); item("樓梯", sv => G.stair(sv)); item("起火點", sv => G.fire(sv));
   item("障礙物（障礙率）", sv => G.obstacle(sv, .5, false)); item("閘門／封鎖", sv => G.gate(sv));
   item("鏡頭", sv => G.cam(sv)); item("鏡頭離線", sv => G.cam(sv, false));
