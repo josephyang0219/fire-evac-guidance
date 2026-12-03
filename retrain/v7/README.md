@@ -59,6 +59,28 @@
 - **C 節還缺兩項：煙沒過；「轉檔後 .nb 和 .pt 差 ≤ 2 點」還沒量。**
 - 一致性檢查（`results/aspect.json`）顯示 PC 上的 v6 和板上 .nb 的偵測差很多，PC 數字只能當代理指標，最後要看 D 節上板。
 
+## 一般室內光線、空模型（12-04 補錄，holdout）
+
+- 來源：`_export/20261204_021256/一般室內光線空模型/`，8 台各 16 張，共 128 張，標註全空，光線欄是「燈一半」。
+- 這組完全沒參與 v6、v7b 的訓練。
+- 用 `eval_empty_set.py` 計算，結果存在 `results/eval_indoor_empty_20261204.json`。
+
+| 模型 | 框／張 @0.4 | 有誤判的畫面 @0.4 | 框／張 @0.5 | 依鏡頭（@0.4） |
+|---|---|---|---|---|
+| v6 | 0.336 | 29.7% | 0.203 | 1E 0.31、1N 0.13、1S 0.06、1W 0.19、2E 0.25、2N 0.31、2S 0.56、2W 0.88；以煙 21、桌椅 14 為主 |
+| v7b | **0.109** | 10.9% | **0.102** | **只有 1W（436B）0.875**，其他 7 台都是 0 |
+
+- v7b 在 1W 的誤判全部是紙箱：16 張有 14 張，框在畫面正下方地板的箭頭板上，conf 0.75–0.82。這是固定物件，所以是困難負樣本。
+- 對照 C 節：
+  - 7 台 ≤ 0.05，通過。
+  - 1W 單台 0.875，沒過。
+  - 整組 0.109，比 0.10 稍高。
+- **v7c 的用法**：`build_v7.py` 已經把這組加進清單（`INDOOR_SUBS`）。
+  - 預設 `INDOOR_TRAIN=0`，整組都當 holdout，不會進訓練。
+  - 訓練 v7c 時設 `INDOOR_TRAIN=1`：436C 整台，加上其他每台時間最後 25%（每台 4 張），留作 holdout `test/empty_L_一般室內`；其餘 84 張進訓練。依時間和鏡頭切，不隨機。
+  - 1W 只拿前 12 張訓練，後 4 張留著測，所以還能驗證箭頭板誤判有沒有壓下去。
+- inventory 要重跑，才會包含 12-04 這組，結果寫到 `%USERPROFILE%\fire_retrain7\inventory_1204.json`，去重後共 2,393 張。
+
 ## 煙為什麼沒過（判斷，未證實）
 
 1. **測試的煙不可靠。** 1W 的「有煙」時段畫面暗、雜訊多，中間還有手電筒閃光。v6 在那段報煙 96%，但 v6 本來就常在暗場景誤報煙（12-01 板上 2N 誤報煙 65 次），所以不能確定 v6 抓到的是真的煙。
@@ -80,7 +102,7 @@
 - 腳本：
   - 盤點與資料集：`inventory.py`、`build_v7.py`、`add_1n_smoke.py`
   - 煙時段判斷與抽查：`smoke_screen.py`、`screen_sheet.py`、`smoke_timeline.py`、`contact_sheet.py`、`smoke_checklist.py`
-  - 訓練與評估：`train_v7.py`
+  - 訓練與評估：`train_v7.py`、`eval_empty_set.py`（單組空場景誤判）
 - 結果：`results/eval_v7.json`、`results/eval_v7b.json`、`results/results_v7_v7b.txt`（每輪分數）、`results/aspect.json`
 - 權重沒有 commit，放在使用者電腦 `%USERPROFILE%\fire_retrain7\runs\`：
   - `v7\weights\best.pt`：SHA-256 前 16 碼 `e51638cd74fb1c81`

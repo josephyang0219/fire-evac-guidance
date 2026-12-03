@@ -41,6 +41,9 @@ SMOKE = {
     (G3, "2E"): dict(use="skip"), (G3, "2N"): dict(use="skip"),             # 沒標物件；2E 霧很淡不確定
 }
 VAL_OBS = {"障礙物-11", "障礙物-12"}
+INDOOR_SUBS = {"一般室內光線空模型"}                    # 20261204_021256 匯出
+INDOOR_TRAIN = os.environ.get("INDOOR_TRAIN", "0") == "1"  # v7c 訓練時設 1
+indoor = {}
 
 recs = json.load(open(INV, encoding="utf-8"))["records"]
 items = []   # dict(src, lines, split, board, light, kind, note)
@@ -81,6 +84,9 @@ for r in recs:
         continue
     light = light_of(r["sub"]); b = r["board"]
     lines = [" ".join(l) for l in r["lines"]]
+    if r["sub"] in INDOOR_SUBS:   # 12-04 一般室內光線空模型：困難負樣本，切分在迴圈後依時間做
+        indoor.setdefault(r["slot"], []).append(r)
+        continue
     if r["sub"].startswith("空場景"):
         lines = []
         split = "test:empty_" + light if (light.startswith("L5") or b == HOLD_BOARD) else "train"
@@ -89,6 +95,14 @@ for r in recs:
     else:  # 障礙物
         split = "test:obj_" + HOLD_BOARD if b == HOLD_BOARD else ("val" if r["sub"] in VAL_OBS else "train")
         add(r["img"], lines, split, b, light, "obstacle", r["sub"])
+
+# 一般室內光線空模型（12-04，8 台各 16 張，標註全空）。v6／v7b 在這組的誤判見 README「一般室內光線」一節。
+# v7c 才用：436C 整台＋其他每台時間最後 25% 當 holdout（不隨機）；INDOOR_TRAIN=0（預設）時整組都當 holdout，不進訓練。
+for slot, rs in sorted(indoor.items()):
+    rs.sort(key=lambda x: os.path.basename(x["img"]))
+    for k, r in enumerate(rs):
+        hold = (not INDOOR_TRAIN) or r["board"] == HOLD_BOARD or k >= int(len(rs) * 0.75)
+        add(r["img"], [], "test:empty_L_一般室內" if hold else "train", r["board"], "L_一般室內", "empty", f"{slot}#{k}")
 
 for (sub, slot), rs in sorted(by_slot.items()):
     rule = SMOKE[(sub, slot)]
