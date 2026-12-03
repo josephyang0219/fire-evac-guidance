@@ -1,0 +1,4 @@
+train: C:/ArduinoData/115智慧節能/fire_retrain_work/dataset7/images/train
+val: C:/ArduinoData/115智慧節能/fire_retrain_work/dataset7/images/val
+nc: 7
+names: ['cabinet', 'boxes', 'furniture', 'rubble', 'gate', 'smoke', 'person']
