@@ -232,7 +232,7 @@ async function icon(Comp, color, size = 256) {
     ["1", "框 → 走廊位置", "用鏡頭的安裝角度，把框的底邊投影回地板，判斷在哪一段走廊"],
     ["2", "估計阻塞率", "障礙物佔走廊寬度的比例；多台鏡頭看到同一段就合併"],
     ["3", "決定能不能走", "阻塞 ≥ 55% 或有閘門＝不可通行；有煙的走廊算成「比較遠」，能避就避，並預測煙往相鄰走廊擴散"],
-    ["4", "從出口反推方向", "以出口為起點找最短安全路徑，每個路口得到一個方向；往上樓走火場是最後手段；無路可走就顯示 X"],
+    ["4", "從出口反推方向", "用 Dijkstra 最短路徑演算法，從出口往回算每個路口最省成本的方向；往上樓走火場是最後手段；無路可走就顯示 X"],
   ];
   for (let i = 0; i < 4; i++) {
     const y = 1.2 + i * 0.97;
@@ -254,9 +254,9 @@ async function icon(Comp, color, size = 256) {
     [fa.FaRunning, "鏡頭也認得「人」", "人偶是模型的第 7 類；實拍驗收精確率 1.00、召回率 0.99（36 個人偶）"],
     [fa.FaRoute, "從畫面到地圖位置", "用框的底邊（腳的位置）換算成樓層座標；兩台鏡頭看到同一人只算一次"],
     [fa.FaUserShield, "受困自動標出", "每個人都配上所在路口的建議方向；那裡已無路可走，就標成「受困」並閃紅提醒消防員"],
-    [fa.FaUsers, "人流分流", "走廊上的人越多，那段路就算得越「遠」，後到的人被導向人少的路線；測試中同一條路站到 3 人，中央路口就改指另一個出口"],
+    [fa.FaUsers, "人流分流", "每段走廊的人數也加進 Dijkstra 的路線成本（每人 +35%）：人越多的路算得越「遠」，路口方向會改指人較少、成本較低的路線"],
   ], 4.25, 1.2, 5.25, 0.95, false, C.accent1);
-  s.addNotes("模型的第 7 類是人偶。鏡頭看到人，就把腳的位置換算到地圖上，消防員模式會列出每個偵測到的人、他所在路口的方向；如果那裡已經無路可走，就標成受困。系統也會數每段走廊上有幾個人，人越多那段路成本越高，後面的人就被導向人少的路線，達到分流。");
+  s.addNotes("模型的第 7 類是人偶。鏡頭看到人，就把腳的位置換算到地圖上，消防員模式會列出每個偵測到的人、他所在路口的方向；如果那裡已經無路可走，就標成受困。系統也會數每段走廊上有幾個人，把人數加進 Dijkstra 的路線成本，人越多的路成本越高，路口就改指人少的路線，達到分流。");
 
   // 7 platform
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "解決方案" });
@@ -459,9 +459,9 @@ async function icon(Comp, color, size = 256) {
     [fa.FaSchool, "校園管理", "裝置在現場自己運算、只傳結果；換一棟建築，補拍一輪照片微調就能使用"],
   ], 0.5, 1.3, 4.9, 1.2, true);
   card(s, "成果數字卡", 5.7, 1.3, 3.8, 3.55, C.text2);
-  const sum = [["0.85／0.75", "障礙物辨識精確率／召回率（實拍）"], ["0.99", "人員偵測召回率（實拍）"], ["0 次", "沒有煙的實拍畫面誤判成煙"], ["3 人", "同一條走廊達 3 人即自動分流"]];
-  for (let i = 0; i < 4; i++) {
-    const y = 1.45 + i * 0.83;
+  const sum = [["0.85／0.75", "障礙物辨識精確率／召回率（實拍）"], ["0.99", "人員偵測召回率（實拍）"], ["0 次", "沒有煙的實拍畫面誤判成煙"]];
+  for (let i = 0; i < 3; i++) {
+    const y = 1.6 + i * 1.05;
     s.addText(sum[i][0], { x: 5.95, y, w: 1.75, h: 0.7, fontSize: 20, bold: true, color: C.accent5, margin: 0, valign: "middle", isTextBox: true });
     s.addText(sum[i][1], { x: 7.75, y, w: 1.65, h: 0.7, fontSize: 11, color: C.background1, margin: 0, valign: "middle", isTextBox: true });
   }
@@ -495,6 +495,7 @@ async function icon(Comp, color, size = 256) {
     ["mAP@0.5:0.95", "同上，但要求重疊得更準，用來衡量「框得準不準」"],
     ["信心分數", "模型對一個框有多確定，0～1；上板時低於 0.4 的框不採用"],
     ["阻塞率", "障礙物佔走廊寬度的比例；55% 以上視為不可通行"],
+    ["Dijkstra 演算法", "找最短路徑的方法；從出口往回擴散，煙、障礙、人多都會讓那段路的成本變高而被繞開"],
     ["人流分流", "依每段走廊上的人數提高那段的成本，把後到的人導向人少的路線"],
     ["OTA 無線更新", "透過 Wi-Fi 更新板子上的程式，不用逐台接線"],
     ["看門狗計時器", "嵌入式系統常用的保護機制：程式一段時間沒回應就自動重開"],
@@ -502,7 +503,7 @@ async function icon(Comp, color, size = 256) {
   ];
   const tb = [[{ text: "名詞", options: { bold: true, color: C.background1, fill: { color: C.text1 } } }, { text: "說明", options: { bold: true, color: C.background1, fill: { color: C.text1 } } }]];
   G.forEach((r, i) => tb.push([{ text: r[0], options: { bold: true, color: C.text1, fill: { color: i % 2 ? C.background1 : C.background2 } } }, { text: r[1], options: { color: C.text2, fill: { color: i % 2 ? C.background1 : C.background2 } } }]));
-  s.addTable(tb, { x: 0.5, y: 1.15, w: 9.0, colW: [2.3, 6.7], fontSize: 10, rowH: 0.245, margin: [1, 6, 1, 6], border: { type: "none" }, valign: "middle" });
+  s.addTable(tb, { x: 0.5, y: 1.1, w: 9.0, colW: [2.3, 6.7], fontSize: 10, rowH: 0.228, margin: [1, 6, 1, 6], border: { type: "none" }, valign: "middle" });
   s.addNotes("附錄：簡報中用到的專有名詞解釋。");
 
   const out = path.join(__dirname, "..", "火場避難動態指引系統_小心炎上.pptx");
