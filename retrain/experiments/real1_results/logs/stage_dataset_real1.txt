@@ -1,0 +1,6 @@
+dr_s601_v6: 450 張（train 重複 1 次），全部放 train
+empty_s602_v6: 60 張（train 重複 1 次）
+dr_s603_v6_val: 110 張（train 重複 1 次），全部放 val
+real1_train: 428 張（train 重複 3 次），全部放 train
+real1_val: 72 張（train 重複 1 次），全部放 val
+train 1780 / val 196 → C:\Users\waipj\fire_retrain7\ds7_real1

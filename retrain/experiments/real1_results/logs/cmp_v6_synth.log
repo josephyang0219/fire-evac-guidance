@@ -1,0 +1,27 @@
+YOLOR  2026-11-18 torch 2.6.0+cu124 CUDA:0 (NVIDIA GeForce RTX 4060 Laptop GPU, 8187.5MB)
+
+C:\Users\waipj\fire_retrain7\yolov7\models\experimental.py:252: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  ckpt = torch.load(w, map_location=map_location)  # load
+C:\Users\waipj\AppData\Local\Programs\Python\Python313\Lib\site-packages\torch\functional.py:539: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\pytorch\aten\src\ATen\native\TensorShape.cpp:3638.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+Model Summary: 208 layers, 6023832 parameters, 0 gradients, 13.1 GFLOPS
+Namespace(weights=['C:\\Users\\waipj\\fire_retrain7\\runs\\small7_v6\\weights\\best.pt'], data='C:\\Users\\waipj\\fire_retrain7\\real\\val_synth.yaml', batch_size=8, img_size=576, conf_thres=0.001, iou_thres=0.65, task='val', device='', single_cls=False, augment=False, verbose=True, save_txt=False, save_hybrid=False, save_conf=False, save_json=False, project='C:\\Users\\waipj\\fire_retrain7\\runs', name='cmp_v6_synth', exist_ok=True, no_trace=False, v5_metric=False)
+Fusing layers... 
+IDetect.fuse
+ Convert model to Traced-model... 
+ traced_script_module saved! 
+ model is traced! 
+
+Scanning images:   0%|          | 0/110 [00:00<?, ?it/s][34m[1mval: [0mScanning 'C:\Users\waipj\fire_retrain7\out\dr_s603_v6_val\labels' images and labels... 35 found, 0 missing, 3 empty, 0 corrupted:  32%|███▏      | 35/110 [00:00<00:00, 341.33it/s][34m[1mval: [0mScanning 'C:\Users\waipj\fire_retrain7\out\dr_s603_v6_val\labels' images and labels... 73 found, 0 missing, 4 empty, 0 corrupted:  66%|██████▋   | 73/110 [00:00<00:00, 362.78it/s][34m[1mval: [0mScanning 'C:\Users\waipj\fire_retrain7\out\dr_s603_v6_val\labels' images and labels... 110 found, 0 missing, 9 empty, 0 corrupted: 100%|██████████| 110/110 [00:00<00:00, 370.35it/s]
+[34m[1mval: [0mNew cache created: C:\Users\waipj\fire_retrain7\out\dr_s603_v6_val\labels.cache
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:   0%|          | 0/14 [00:00<?, ?it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:   7%|▋         | 1/14 [00:01<00:20,  1.59s/it]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  14%|█▍        | 2/14 [00:01<00:09,  1.23it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  21%|██▏       | 3/14 [00:02<00:06,  1.66it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  29%|██▊       | 4/14 [00:02<00:05,  1.99it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  36%|███▌      | 5/14 [00:02<00:03,  2.49it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  43%|████▎     | 6/14 [00:03<00:02,  2.90it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  50%|█████     | 7/14 [00:03<00:02,  3.28it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  57%|█████▋    | 8/14 [00:03<00:01,  3.59it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  64%|██████▍   | 9/14 [00:03<00:01,  3.98it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  71%|███████▏  | 10/14 [00:03<00:00,  4.14it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  79%|███████▊  | 11/14 [00:04<00:00,  4.53it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  86%|████████▌ | 12/14 [00:04<00:00,  5.15it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  93%|█████████▎| 13/14 [00:04<00:00,  4.90it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 14/14 [00:04<00:00,  4.31it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 14/14 [00:04<00:00,  2.98it/s]
+                 all         110         440       0.851       0.651       0.737       0.546
+             cabinet         110          42       0.705       0.452       0.558       0.445
+               boxes         110          33       0.874       0.632       0.692       0.534
+           furniture         110          59       0.837       0.593       0.669       0.468
+              rubble         110          28       0.902       0.786       0.793       0.654
+                gate         110          64       0.956       0.891       0.934       0.791
+               smoke         110          66       0.794       0.468       0.692       0.358
+              person         110         148       0.891       0.736       0.821       0.572
+Speed: 7.0/11.2/18.3 ms inference/NMS/total per 576x576 image at batch-size 8
+Results saved to C:\Users\waipj\fire_retrain7\runs\cmp_v6_synth

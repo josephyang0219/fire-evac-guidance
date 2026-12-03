@@ -1,0 +1,25 @@
+YOLOR  2026-11-18 torch 2.6.0+cu124 CUDA:0 (NVIDIA GeForce RTX 4060 Laptop GPU, 8187.5MB)
+
+C:\Users\waipj\fire_retrain7\yolov7\models\experimental.py:252: UserWarning: Environment variable TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD detected, since the`weights_only` argument was not explicitly passed to `torch.load`, forcing weights_only=False.
+  ckpt = torch.load(w, map_location=map_location)  # load
+C:\Users\waipj\AppData\Local\Programs\Python\Python313\Lib\site-packages\torch\functional.py:539: UserWarning: torch.meshgrid: in an upcoming release, it will be required to pass the indexing argument. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\pytorch\aten\src\ATen\native\TensorShape.cpp:3638.)
+  return _VF.meshgrid(tensors, **kwargs)  # type: ignore[attr-defined]
+Model Summary: 208 layers, 6023832 parameters, 0 gradients, 13.1 GFLOPS
+Namespace(weights=['C:\\Users\\waipj\\fire_retrain7\\runs\\small7_v6\\weights\\best.pt'], data='C:\\Users\\waipj\\fire_retrain7\\real\\val_real.yaml', batch_size=8, img_size=576, conf_thres=0.001, iou_thres=0.65, task='val', device='', single_cls=False, augment=False, verbose=True, save_txt=False, save_hybrid=False, save_conf=False, save_json=False, project='C:\\Users\\waipj\\fire_retrain7\\runs', name='cmp_v6_real', exist_ok=True, no_trace=False, v5_metric=False)
+Fusing layers... 
+IDetect.fuse
+ Convert model to Traced-model... 
+ traced_script_module saved! 
+ model is traced! 
+
+Scanning images:   0%|          | 0/72 [00:00<?, ?it/s][34m[1mval: [0mScanning 'C:\Users\waipj\fire_retrain7\real\real1_val\labels' images and labels... 50 found, 0 missing, 0 empty, 0 corrupted:  69%|██████▉   | 50/72 [00:00<00:00, 499.00it/s][34m[1mval: [0mScanning 'C:\Users\waipj\fire_retrain7\real\real1_val\labels' images and labels... 72 found, 0 missing, 0 empty, 0 corrupted: 100%|██████████| 72/72 [00:00<00:00, 519.96it/s]
+[34m[1mval: [0mNew cache created: C:\Users\waipj\fire_retrain7\real\real1_val\labels.cache
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:   0%|          | 0/9 [00:00<?, ?it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  11%|█         | 1/9 [00:01<00:14,  1.78s/it]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  22%|██▏       | 2/9 [00:02<00:06,  1.11it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  33%|███▎      | 3/9 [00:02<00:03,  1.59it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  44%|████▍     | 4/9 [00:02<00:02,  2.18it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  56%|█████▌    | 5/9 [00:02<00:01,  2.79it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  67%|██████▋   | 6/9 [00:03<00:00,  3.09it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  78%|███████▊  | 7/9 [00:03<00:00,  3.75it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  89%|████████▉ | 8/9 [00:03<00:00,  4.43it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 9/9 [00:03<00:00,  4.55it/s]               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 9/9 [00:03<00:00,  2.57it/s]
+                 all          72         207       0.303       0.238       0.214      0.0972
+             cabinet          72          72        0.65       0.361       0.397       0.174
+               boxes          72          27       0.098       0.037      0.0579      0.0179
+           furniture          72          36      0.0372       0.139      0.0274      0.0094
+              rubble          72          36       0.447       0.404       0.357       0.165
+              person          72          36       0.282        0.25       0.228       0.121
+Speed: 5.3/16.1/21.5 ms inference/NMS/total per 576x576 image at batch-size 8
+Results saved to C:\Users\waipj\fire_retrain7\runs\cmp_v6_real

@@ -1,0 +1,33 @@
+10:39:28 RUN C:\Users\waipj\AppData\Local\Programs\Python\Python313\python.exe test.py --data C:\Users\waipj\fire_retrain7\ds7_real1\data.yaml --img 576 --batch 16 --conf 0.001 --iou 0.65 --weights C:\Users\waipj\fire_retrain7\runs\small7_v6\weights\best.pt --task val --verbose --project C:\Users\waipj\fire_retrain7\runs --name small7_val_real1 --exist-ok
+10:40:42 RUN C:\Users\waipj\AppData\Local\Programs\Python\Python313\python.exe size_eval.py C:\Users\waipj\fire_retrain7\runs\small7_v6\weights\best.pt C:\Users\waipj\fire_retrain7\ds7_real1
+10:40:59 ████| 196/196 [00:00<?, ?it/s]
+
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:   0%|          | 0/13 [00:00<?, ?it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:   8%|▊         | 1/13 [00:01<00:23,  1.96s/it]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  15%|█▌        | 2/13 [00:02<00:12,  1.18s/it]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  23%|██▎       | 3/13 [00:03<00:09,  1.05it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  31%|███       | 4/13 [00:03<00:06,  1.30it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  38%|███▊      | 5/13 [00:04<00:05,  1.55it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  46%|████▌     | 6/13 [00:04<00:03,  1.89it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  54%|█████▍    | 7/13 [00:04<00:02,  2.15it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  62%|██████▏   | 8/13 [00:04<00:01,  2.68it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  69%|██████▉   | 9/13 [00:05<00:01,  2.72it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  77%|███████▋  | 10/13 [00:05<00:01,  2.93it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  85%|████████▍ | 11/13 [00:05<00:00,  2.98it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95:  92%|█████████▏| 12/13 [00:06<00:00,  2.88it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 13/13 [00:06<00:00,  3.40it/s]
+               Class      Images      Labels           P           R      mAP@.5  mAP@.5:.95: 100%|██████████| 13/13 [00:06<00:00,  2.00it/s]
+                 all         196         647        0.73       0.501        0.57         0.4
+             cabinet         196         114       0.739       0.273       0.438       0.269
+               boxes         196          60       0.878        0.36       0.403       0.297
+           furniture         196          95       0.357       0.411       0.357       0.252
+              rubble         196          64       0.677         0.5       0.581       0.401
+                gate         196          64       0.946       0.891       0.926       0.788
+               smoke         196          66        0.65        0.45       0.562       0.305
+              person         196         184       0.865       0.625        0.72       0.488
+Speed: 5.6/7.7/13.2 ms inference/NMS/total per 576x576 image at batch-size 16
+Results saved to C:\Users\waipj\fire_retrain7\runs\small7_val_real1
+Fusing layers... 
+IDetect.fuse
+{"person_recall_by_height_px": {"0-12": [0, 1], "12-20": [0, 0], "20-30": [6, 11], "30-45": [18, 57], "45-1000": [92, 115]}, "at_conf_0.4": {"cabinet": {"tp": 35, "fp": 19, "fn": 79}, "boxes": {"tp": 24, "fp": 12, "fn": 36}, "furniture": {"tp": 40, "fp": 81, "fn": 55}, "rubble": {"tp": 37, "fp": 22, "fn": 27}, "gate": {"tp": 58, "fp": 6, "fn": 6}, "smoke": {"tp": 39, "fp": 10, "fn": 27}, "person": {"tp": 116, "fp": 25, "fn": 68}}}
+
