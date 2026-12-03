@@ -14,7 +14,7 @@ Phones <-> WS /ws                          state broadcast, position / role upda
 python server.py                      live mode (HUBs on the same Wi-Fi hotspot)
 python server.py --sim seq.json DIR   replay the simulated world (camera images in DIR/stepK/F1_N.jpg ...)
 """
-import argparse, asyncio, json, os, re, sys, time, copy, zlib
+import argparse, asyncio, json, math, os, re, sys, time, copy, zlib
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import HTMLResponse, Response, JSONResponse
 import uvicorn
@@ -391,7 +391,8 @@ def compute():
     if not S["sim"]:                    # live boards only: scripted demo steps stay exact
         leds = steady_dirs(leds, dist, E.build_graph(st, stairs, fire))
     people = []
-    for pid, p in list(S["people"].items()):
+    allp = list(S["people"].items()) + [(f"cam{n}", p) for n, p in enumerate(cam_people(), 1)]
+    for pid, p in allp:
         fl = p["floor"]; c = E.FLOORS[fl]["ringc"]
         i, j = min(((i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)), key=lambda ij: (ij[0] * c - p["x"]) ** 2 + (ij[1] * c - p["y"]) ** 2)
         d = leds[(fl, i, j)][0]
@@ -402,6 +403,32 @@ def compute():
     js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["displays"] = display_list(); js["hotspots"] = hot_state(); js["stats"] = STAT.live(); js["stats_last"] = S.get("stats_last")
     S["state"], S["leds"] = js, leds
     return js
+
+
+CAM_PERSON_CONF = 0.4      # same threshold as the boards' boxes on the camera wall
+
+
+def cam_people():
+    """人偶（第 6 類）→ 樓層座標：框的底邊中點（腳）投影回地板，落在走廊上才算；兩台鏡頭看到同一個人偶（相距 < 25 mm）只算一次。
+    給消防員看「鏡頭偵測到的避難者」與受困位置；不影響走廊阻塞（evac.fuse 本來就略過 person）。"""
+    pts, now = [], time.time()
+    for (fl, c), dets in S["dets"].items():
+        slot = f"{fl}{c}"
+        if slot in S["cams_off"] or now - S["hubs"].get(slot, {}).get("last", 0) > 5:
+            continue
+        for d in dets:
+            if len(d) < 6 or int(d[0]) != 6 or d[5] < CAM_PERSON_CONF:
+                continue
+            _, cx, cy, w, h, conf = d[:6]
+            q = E.unproject(fl, c, cx * E.IMG_W, min(cy + h / 2, 0.99) * E.IMG_H, E.FLOOR_TOP)
+            if q and E.locate(fl, *q):
+                pts.append((conf, fl, q[0], q[1], slot))
+    out = []
+    for conf, fl, x, y, slot in sorted(pts, reverse=True):
+        if any(o["floor"] == fl and math.hypot(o["x"] - x, o["y"] - y) < 25 for o in out):
+            continue
+        out.append(dict(name=f"鏡頭偵測 {fl}F-{sum(o['floor'] == fl for o in out) + 1}", role="evacuee", floor=fl, x=round(x, 1), y=round(y, 1), cam=slot, conf=round(conf, 2)))
+    return out
 
 
 def net_stats():

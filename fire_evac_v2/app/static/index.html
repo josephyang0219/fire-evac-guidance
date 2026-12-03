@@ -444,7 +444,7 @@ function current(){
 function syncPeopleFromStep(){
   for (const [id, p] of S.people) if (!p.virtual) S.people.delete(id);
   for (const p of (S.base.people || [])){ const off = {p1:[6, 5], p2:[-6, 6], p3:[6, -6], p4:[-6, -5], f1:[7, 7], b1:[-7, -7]}[p.id] || [5, 5];
-    S.people.set(p.id, {id:p.id, name:p.name, role:p.role, floor:p.floor, x:p.x+off[0], y:p.y+off[1], out:false}); }
+    S.people.set(p.id, p.cam ? {id:p.id, name:p.name, role:p.role, floor:p.floor, x:p.x, y:p.y, out:false, cam:p.cam} : {id:p.id, name:p.name, role:p.role, floor:p.floor, x:p.x+off[0], y:p.y+off[1], out:false}); }
 }
 
 // ---------- drawing ----------
@@ -641,7 +641,7 @@ function renderPanels(st){
 }
 function renderPeoplePanel(){
   const ppl = [...S.people.values()]; const out = ppl.filter(p => p.out).length, trapped = ppl.filter(p => p.trapped && !p.out).length;
-  document.getElementById("counts").innerHTML = `<span class="tag">共 ${ppl.length} 人</span><span class="tag ok">已撤離 ${out}</span><span class="tag ${trapped ? "bad" : ""}">受困 ${trapped}</span><span class="tag">消防員 ${ppl.filter(p => p.role === "firefighter").length}</span>`;
+  document.getElementById("counts").innerHTML = `<span class="tag">共 ${ppl.length} 人</span><span class="tag ok">已撤離 ${out}</span><span class="tag ${trapped ? "bad" : ""}">受困 ${trapped}</span><span class="tag">消防員 ${ppl.filter(p => p.role === "firefighter").length}</span><span class="tag" title="鏡頭辨識到的人偶（第 6 類），投影到地圖上的位置">鏡頭偵測 ${ppl.filter(p => p.cam).length}</span>`;
   const order = p => p.out ? 4 : p.trapped ? 0 : p.role === "evacuee" ? (S.role === "firefighter" ? 1 : 2) : p.role === "firefighter" ? (S.role === "firefighter" ? 3 : 1) : 3;
   const ul = document.getElementById("ppl"); ul.innerHTML = "";
   for (const p of ppl.sort((a, b) => order(a)-order(b))){ const li = document.createElement("li"); const b = document.createElement("button");
