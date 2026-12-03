@@ -459,7 +459,7 @@ async function icon(Comp, color, size = 256) {
     [fa.FaSchool, "校園管理", "裝置在現場自己運算、只傳結果；換一棟建築，補拍一輪照片微調就能使用"],
   ], 0.5, 1.3, 4.9, 1.2, true);
   card(s, "成果數字卡", 5.7, 1.3, 3.8, 3.55, C.text2);
-  const sum = [["0.85／0.75", "障礙物實拍精確率／召回率"], ["0.99", "人員偵測召回率"], ["8／18", "AI 鏡頭／天花板 OLED（兩層樓）"], ["82", "次 commit，全程記錄在 GitHub"]];
+  const sum = [["0.85／0.75", "障礙物辨識精確率／召回率（實拍）"], ["0.99", "人員偵測召回率（實拍）"], ["0 次", "沒有煙的實拍畫面誤判成煙"], ["3 人", "同一條走廊達 3 人即自動分流"]];
   for (let i = 0; i < 4; i++) {
     const y = 1.45 + i * 0.83;
     s.addText(sum[i][0], { x: 5.95, y, w: 1.75, h: 0.7, fontSize: 20, bold: true, color: C.accent5, margin: 0, valign: "middle", isTextBox: true });

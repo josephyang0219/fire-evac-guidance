@@ -8,7 +8,7 @@
 | `火場避難動態指引系統_小心炎上.pptx` | 簡報本體，21 頁（以決賽時的最終成果敘述），每頁有講稿備註；全部頁面加了「轉化（Morph）」轉場，舊版 PowerPoint 會改用淡入 |
 | `fire_model.glb` | 實體模型的 3D 檔（Blender 匯出，不含地面）。PowerPoint「插入 → 3D 模型 → 此裝置」即可放進簡報並拖曳旋轉 |
 | `turntable.mp4` | 模型 360° 旋轉影片（已嵌在第 9 頁） |
-| `src/` | 產生簡報的腳本與素材（pptxgenjs）。`build.js` 的 `applyTheme` 來自 Claude 的 pptx 技能，在別的環境要改掉那一行；`morph.py` 加轉場；`comp.py` 畫辨識框比較圖 |
+| `src/` | 產生簡報的腳本與素材（pptxgenjs）。`build.js` 的 `applyTheme` 來自 Claude 的 pptx 技能，在別的環境要改掉那一行；`fixchart.py` 把圖表類別改成單層（Google Slides 等才不會顯示成 1,2,3）；`morph.py` 加轉場；`comp.py` 畫辨識框比較圖 |
 
 ## 待補（橘色虛線框）
 
