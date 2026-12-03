@@ -291,18 +291,20 @@ async function icon(Comp, color, size = 256) {
   s.addText("中控台：一個網頁看完整棟建築", { placeholder: "title" });
   s.addImage({ path: P("c_wall.jpg"), x: 0.5, y: 1.2, w: 5.75, h: 2.48, altText: "中控台鏡頭牆：8 台鏡頭畫面與辨識框" });
   cap(s, "鏡頭牆：8 台鏡頭的畫面並排，直接疊上 AI 辨識框（實拍畫面重播）", 0.5, 3.72, 5.75);
-  card(s, "火場狀況卡", 0.5, 4.15, 5.75, 0.85, C.background2);
+  card(s, "線上中控台卡", 0.5, 4.05, 5.75, 1.05, C.text1);
+  s.addImage({ path: P("qr_console.png"), x: 0.62, y: 4.13, w: 0.89, h: 0.89, altText: "線上中控台 QR code", hyperlink: { url: "https://waipjy.github.io/fire-evac-presentation/" } });
   s.addText([
-    { text: "火場狀況面板　", options: { bold: true, color: C.text1 } },
-    { text: "自動估計起火點、煙霧範圍與預測擴散、堵塞路段、可用出口", options: { color: C.text2 } },
-  ], { x: 0.7, y: 4.2, w: 5.4, h: 0.75, fontSize: 11, margin: 0, valign: "middle", isTextBox: true });
+    { text: "線上操作中控台（掃描或點擊）", options: { bold: true, fontSize: 13, color: C.accent1, breakLine: true } },
+    { text: "waipjy.github.io/fire-evac-presentation", options: { fontSize: 11, color: C.background1, hyperlink: { url: "https://waipjy.github.io/fire-evac-presentation/" }, breakLine: true } },
+    { text: "點地圖放障礙物、加煙、新增人員，路線即時重算", options: { fontSize: 10, color: C.background2 } },
+  ], { x: 1.68, y: 4.12, w: 4.45, h: 0.92, margin: 0, valign: "middle", paraSpaceAfter: 2, isTextBox: true });
   await rows(s, [
     [fa.FaRoute, "即時路網", "兩層樓的阻塞、煙、各路口方向同步顯示"],
     [fa.FaUserShield, "避難者／消防員模式", "避難者看自己的路線；消防員看全部人員與受困位置"],
     [fa.FaCamera, "拖曳指派鏡頭", "把畫面拖到位置上就完成設定，換板子不用改程式"],
-    [fa.FaTachometerAlt, "連線品質監看", "每台的訊號、回報頻率、開機時間，斷線一眼就看到"],
+    [fa.FaTachometerAlt, "火場狀況面板", "自動估計起火點、煙霧範圍與擴散、堵塞路段、可用出口"],
   ], 6.5, 1.25, 3.0, 0.97, false, C.accent1);
-  s.addNotes("中控台是一個網頁，管理者和消防人員可以同時看到兩層樓的路網、每台鏡頭的畫面和 AI 辨識框，還能監看每台板子的連線狀況。");
+  s.addNotes("中控台是一個網頁，管理者和消防人員可以同時看到兩層樓的路網、每台鏡頭的畫面和 AI 辨識框，也有火場狀況面板。評審可以掃 QR code，直接在瀏覽器操作線上版中控台。");
 
   // 9 data collection
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "中控台與資料" });
