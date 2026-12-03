@@ -293,6 +293,7 @@ th{color:var(--muted);font-weight:500}
       <h3>尋路參數</h3>
       <div class="slider"><label for="wBlock">不可通行</label><input type="range" id="wBlock" min="0.3" max="1" step="0.05" value="0.55"><output id="oBlock"></output></div>
       <div class="slider"><label for="wObs">障礙權重</label><input type="range" id="wObs" min="0" max="6" step="0.5" value="2.5"><output id="oObs"></output></div>
+      <div class="slider"><label for="wCrowd">人流分流</label><input type="range" id="wCrowd" min="0" max="1" step="0.05" value="0.35"><output id="oCrowd"></output></div>
       <div class="slider"><label for="wSmoke">煙霧權重</label><input type="range" id="wSmoke" min="0" max="15" step="0.5" value="8"><output id="oSmokeW"></output></div>
       <div class="slider"><label for="wPred">預測權重</label><input type="range" id="wPred" min="0" max="10" step="0.5" value="4"><output id="oPred"></output></div>
       <div class="slider"><label for="wFire">火源權重</label><input type="range" id="wFire" min="0" max="10" step="0.5" value="5"><output id="oFire"></output></div>
@@ -331,7 +332,7 @@ const TOOLS = [["me","設定我的位置"],["obs","放障礙物"],["smoke","加�
 const LAYERS = [["heat","風險熱點"],["pred","煙霧預測"],["smoke","煙霧"],["flow","撤離方向動畫"],["route","我的路線"],["fov","鏡頭視野"],["people","人員"],["labels","人員名字"]];
 const S = {seq:[], base:null, cur:null, step:0, role:"evacuee", me:null, tool:"me", images:{}, ws:null, live:false,
   ov:{seg:{}, fire:null, exits:{EXIT_E:true, EXIT_W:true}, stairs:{W:true, E:true}, camsOff:new Set(), layout1:"new"},
-  W:{block:.55, obs:2.5, smoke:8, pred:4, fire:5, predict:true},
+  W:{block:.55, obs:2.5, smoke:8, pred:4, fire:5, crowd:.35, predict:true},
   L:{heat:true, pred:true, smoke:true, flow:true, route:true, fov:false, people:true, labels:true},
   people:new Map(), walking:false, walkSpd:30, focus:null, lag:0, vid:0};
 
@@ -377,6 +378,7 @@ function hazards(st){
 // ---------- routing ----------
 function segCost(st, s){ const q = segGeom(st, s);
   let m = (1+S.W.obs*s.rate)*(1+S.W.smoke*s.smoke+S.W.pred*Math.max(0, s.pred-s.smoke)+S.W.fire*s.fireNear);
+  m *= 1+(S.W.crowd ?? .35)*(s.crowd || 0);   // 人流分流：走廊上每多一人成本 +35%
   if (s.smoke >= .85) m *= 3; return q.L*m; }
 function plan(st){
   const G = new Map(); const link = (a, b, w) => (G.get(a) || G.set(a, []).get(a)).push([b, w]);
@@ -438,6 +440,8 @@ function current(){
   if (S.ov.fire) st.fire = {...S.ov.fire, conf:1, manual:true};
   for (const c of st.cams) if (S.ov.camsOff.has(c.id)) c.online = false;
   hazards(st);
+  for (const s of st.segments) s.crowd = 0;      // 人流分流：依目前所有人員（含鏡頭偵測、手機、模擬人員）的位置數每段人數
+  for (const p of S.people.values()){ if (p.out) continue; const sg = locate(st, p.floor, p.x, p.y, 10); if (sg) sg.crowd = (sg.crowd || 0)+1; }
   const r = plan(st); st.leds = r.leds; st.dist = r.dist; st.nxt = r.nxt;
   return st;
 }
@@ -716,6 +720,7 @@ bindSlider("pRate", "oRate", v => Math.round(v*100) + "%");
 bindSlider("pSmoke", "oSmoke", v => Math.round(v*100) + "%");
 bindSlider("wBlock", "oBlock", v => { S.W.block = +v; return Math.round(v*100) + "%"; });
 bindSlider("wObs", "oObs", v => { S.W.obs = +v; return (+v).toFixed(1); });
+bindSlider("wCrowd", "oCrowd", v => { S.W.crowd = +v; return `+${Math.round(100*v)}%/人`; });
 bindSlider("wSmoke", "oSmokeW", v => { S.W.smoke = +v; return (+v).toFixed(1); });
 bindSlider("wPred", "oPred", v => { S.W.pred = +v; return (+v).toFixed(1); });
 bindSlider("wFire", "oFire", v => { S.W.fire = +v; return (+v).toFixed(1); });

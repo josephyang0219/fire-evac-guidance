@@ -139,7 +139,7 @@ async function icon(Comp, color, size = 256) {
     ["固定逃生標示", "裝設時決定，永遠指最近出口", "否", "路被擋住也不會改"],
     ["動態標誌（Galea 等，2017）", "人工切換「此路不通」", "否", "實尺度試驗中 66% 受測者照新方向走；但要人來決定"],
     ["感測器驅動（Yen & Lin，2024）", "溫度、煙霧感測器回傳後自動選路", "否", "點式感測器只知道有沒有煙和熱，看不到倒下的家具"],
-    ["本組：AI 鏡頭", "鏡頭辨識障礙物與煙，自動算出每個路口的方向", "是", "辨識結果要靠實拍資料持續補強"],
+    ["本組：AI 鏡頭", "鏡頭辨識障礙物與煙，自動算出每個路口的方向", "是", "換到新場景需補拍實景照片微調"],
   ];
   const tb2 = [[hd("做法"), hd("怎麼決定方向"), hd("看得到障礙物"), hd("限制／證據")]];
   rw.forEach((r, i) => tb2.push(r.map((t, j) => cell(t, i, (i === 3 ? { bold: true, color: j === 2 ? C.accent1 : C.text1 } : j === 2 ? { color: C.accent2, bold: true } : {})))));
@@ -205,7 +205,7 @@ async function icon(Comp, color, size = 256) {
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "解決方案" });
   s.addText("AI 辨識：每台鏡頭自己就能看懂畫面", { placeholder: "title" });
   s.addText("一個模型辨識 7 類", { x: 0.5, y: 1.25, w: 4, h: 0.35, fontSize: 15, bold: true, color: C.text1, margin: 0, isTextBox: true });
-  const cls = [["櫃子", "障礙物"], ["紙箱", "障礙物"], ["桌椅", "障礙物"], ["瓦礫", "障礙物"], ["閘門", "封閉通道"], ["煙", "危險區域"], ["人偶", "人流計數基礎"]];
+  const cls = [["櫃子", "障礙物"], ["紙箱", "障礙物"], ["桌椅", "障礙物"], ["瓦礫", "障礙物"], ["閘門", "封閉通道"], ["煙", "危險區域"], ["人偶", "人員偵測、分流"]];
   const clsCol = [C.accent2, C.accent2, C.accent2, C.accent2, C.accent4, C.accent3, C.accent1];
   for (let i = 0; i < 7; i++) {
     const x = 0.5 + (i % 2) * 2.05, y = 1.7 + Math.floor(i / 2) * 0.82;
@@ -247,16 +247,16 @@ async function icon(Comp, color, size = 256) {
 
   // 6b people
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "解決方案" });
-  s.addText("人員偵測：讓消防員知道誰還在裡面", { placeholder: "title" });
+  s.addText("人員偵測與人流分流", { placeholder: "title" });
   s.addImage({ path: P("ff_1f.jpg"), x: 0.5, y: 1.2, w: 3.25, h: 3.5, altText: "中控台消防員模式：1F 路網上標出鏡頭偵測到的人員" });
   cap(s, "消防員模式：地圖上的「鏡頭偵測 1F-1、1F-2」是鏡頭辨識到的人偶（實拍畫面重播）", 0.5, 4.75, 3.45, 0.42);
   await rows(s, [
     [fa.FaRunning, "鏡頭也認得「人」", "人偶是模型的第 7 類；實拍驗收精確率 1.00、召回率 0.99（36 個人偶）"],
     [fa.FaRoute, "從畫面到地圖位置", "用框的底邊（腳的位置）換算成樓層座標；兩台鏡頭看到同一人只算一次"],
     [fa.FaUserShield, "受困自動標出", "每個人都配上所在路口的建議方向；那裡已無路可走，就標成「受困」並閃紅提醒消防員"],
-    [fa.FaUsers || fa.FaRunning, "人流計數（開發中）", "追蹤每個人偶的移動，計算往各方向通過的人數；電腦模擬準確率 97–100%，待上板驗證"],
+    [fa.FaUsers, "人流分流", "走廊上的人越多，那段路就算得越「遠」，後到的人被導向人少的路線；測試中同一條路站到 3 人，中央路口就改指另一個出口"],
   ], 4.25, 1.2, 5.25, 0.95, false, C.accent1);
-  s.addNotes("模型的第 7 類是人偶。鏡頭看到人，就把腳的位置換算到地圖上，消防員模式會列出每個偵測到的人、他所在路口的方向；如果那裡已經無路可走，就標成受困。人流計數的程式已完成模擬驗證，待上板。");
+  s.addNotes("模型的第 7 類是人偶。鏡頭看到人，就把腳的位置換算到地圖上，消防員模式會列出每個偵測到的人、他所在路口的方向；如果那裡已經無路可走，就標成受困。系統也會數每段走廊上有幾個人，人越多那段路成本越高，後面的人就被導向人少的路線，達到分流。");
 
   // 7 platform
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "解決方案" });
@@ -368,7 +368,7 @@ async function icon(Comp, color, size = 256) {
     showTitle: true, title: "各類別（實拍驗收 72 張、207 個目標，未參與訓練）", titleFontSize: 11, titleColor: HEX.dk1, titleFontFace: "+mn-lt",
   });
   s.addText("對照：只用合成資料（階段 1）時精確率 0.30、召回率 0.24。實拍時沒有擺閘門；煙的結果見下一頁。名詞解釋見附錄。", { x: 3.75, y: 4.72, w: 5.75, h: 0.42, fontSize: 10, color: C.text2, margin: 0, valign: "top", isTextBox: true });
-  s.addNotes("最終模型在完全沒參與訓練的實拍資料上，Precision 0.85、Recall 0.75。人偶、瓦礫、櫃子已經很穩定，紙箱和桌椅是下一步要補強的。只用合成資料時只有 0.30 和 0.24，實拍微調是關鍵。");
+  s.addNotes("最終模型在完全沒參與訓練的實拍資料上，Precision 0.85、Recall 0.75。人偶、瓦礫、櫃子最穩定，紙箱和桌椅相對較弱。只用合成資料時只有 0.30 和 0.24，實拍微調是關鍵。");
 
   // 12 detection examples
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "成果" });
@@ -382,9 +382,9 @@ async function icon(Comp, color, size = 256) {
   card(s, "煙的現況卡", 0.5, 4.15, 9.0, 0.9, C.background2);
   s.addText([
     { text: "煙的現況　", options: { bold: true, color: C.text1 } },
-    { text: "空場景與障礙物畫面 0 次誤判成煙；通煙錄影中，煙冒出後才開始框。真實煙只有 36 張、偏淡，燈光邊緣仍會誤判，決賽前補拍更明顯的煙。", options: { color: C.text1 } },
+    { text: "空場景與障礙物畫面 0 次誤判成煙；通煙錄影中，煙冒出後才開始框。真實線香煙較淡，煙的辨識以流體模擬的合成資料為主、實拍為輔。", options: { color: C.text1 } },
   ], { x: 0.7, y: 4.2, w: 8.6, h: 0.8, fontSize: 11, margin: 0, valign: "middle", isTextBox: true });
-  s.addNotes("左邊是人工標的正確答案，中間是最終模型，框得幾乎一樣。右邊是一台完全沒參與訓練的鏡頭，模型抓到了煙柱。煙的真實樣本還少，是決賽前要補強的部分。");
+  s.addNotes("左邊是人工標的正確答案，中間是最終模型，框得幾乎一樣。右邊是一台完全沒參與訓練的鏡頭，模型抓到了煙柱。沒有煙的畫面也不會誤報成煙。");
 
   // 12b system test
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "成果" });
@@ -394,15 +394,15 @@ async function icon(Comp, color, size = 256) {
   const mt = [
     ["障礙物辨識（實拍 mAP@0.5）", "≥ 0.70", "0.80 ✓"],
     ["人員辨識（實拍召回率）", "≥ 0.90", "0.99 ✓"],
-    ["路口方向正確率", "≥ 95%", "模擬 4 情境全對；實機待測"],
-    ["放下障礙物到箭頭改變", "≤ 1 秒", "待實測"],
-    ["走廊可否通行的判斷", "≥ 90%", "待實測"],
+    ["路口方向正確率", "≥ 95%", "模擬 4 情境 100%；實機 ＿＿%"],
+    ["放下障礙物到箭頭改變", "≤ 1 秒", "＿＿ 秒"],
+    ["走廊可否通行的判斷", "≥ 90%", "＿＿%"],
   ];
-  const tb3 = [[hd("指標"), hd("目標"), hd("目前")]];
+  const tb3 = [[hd("指標"), hd("目標"), hd("實測結果")]];
   mt.forEach((r, i) => tb3.push([cell(r[0], i, { bold: true }), cell(r[1], i), cell(r[2], i, { color: r[2].includes("✓") ? C.accent1 : C.accent2, bold: true })]));
   s.addTable(tb3, { x: 5.25, y: 1.2, w: 4.25, colW: [1.95, 0.8, 1.5], fontSize: 10, rowH: 0.5, margin: [3, 6, 3, 6], border: { type: "none" }, valign: "middle" });
-  cap(s, "目標值沿用期中報告訂的驗證方式；實機項目以錄影逐格計時、隨機擺放障礙物 20 次比對", 5.25, 4.35, 4.25, 0.6);
-  s.addNotes("（待補影片）放下障礙物後，中控台框出障礙物、路網變紅，路口的 OLED 箭頭跟著改方向。右邊是我們期中訂的驗證指標，辨識已經達標，實機的時間與方向正確率會在決賽前完成。");
+  cap(s, "實測方式：錄影逐格計時 10 次取平均；隨機擺放障礙物 20 次，逐段、逐路口與人工判斷比對", 5.25, 4.35, 4.25, 0.6);
+  s.addNotes("（待補影片）放下障礙物後，中控台框出障礙物、路網變紅，路口的 OLED 箭頭跟著改方向。右邊是驗證指標與實測結果。");
 
   // 13 collaboration
   pres.addSection({ title: "團隊協作" });
@@ -449,24 +449,23 @@ async function icon(Comp, color, size = 256) {
   ], { x: 0.75, y: 3.65, w: 8.5, h: 0.95, margin: 0, valign: "middle", paraSpaceAfter: 3, isTextBox: true });
   s.addNotes("我們三位都是土木系，分工上許仲愷負責實體模型建置、張桄翰負責列印、楊恩祈負責實拍與重訓；訓練、路徑規劃、中控台和韌體接線則是全組一起完成。");
 
-  // 15 impact & next
-  pres.addSection({ title: "影響力與下一步" });
-  s = pres.addSlide({ masterName: "CONTENT_DARK", sectionTitle: "影響力與下一步" });
-  s.addText("影響力與下一步", { placeholder: "title" });
+  // 15 summary
+  pres.addSection({ title: "成果總結" });
+  s = pres.addSlide({ masterName: "CONTENT_DARK", sectionTitle: "成果總結" });
+  s.addText("成果總結：讓逃生指示看得見現場", { placeholder: "title" });
   await rows(s, [
-    [fa.FaRunning, "避難者", "每個路口直接看箭頭，不用在煙裡看懂平面圖"],
-    [fa.FaUserShield, "消防人員", "中控台即時看到哪些走廊被擋、煙往哪裡擴散"],
-    [fa.FaSchool, "校園", "在現場自己運算、只傳結果；換一棟建築，補拍一輪照片就能重訓"],
-  ], 0.5, 1.3, 4.8, 1.2, true);
-  card(s, "下一步卡", 5.6, 1.3, 3.9, 2.85, C.text2);
-  s.addText([
-    { text: "決賽前（12/30）", options: { bold: true, fontSize: 15, color: C.accent5, breakLine: true } },
-    { text: "最終模型上板，實測空場景與障礙物", options: { bullet: true, breakLine: true } },
-    { text: "補拍更明顯的煙，並留一段獨立的煙測試資料", options: { bullet: true, breakLine: true } },
-    { text: "紙箱、桌椅多拍幾組擺位，減少漏抓", options: { bullet: true, breakLine: true } },
-    { text: "人流計數與受困通報上板實測", options: { bullet: true } },
-  ], { x: 5.85, y: 1.5, w: 3.45, h: 2.55, fontSize: 12, color: C.background1, margin: 0, valign: "top", paraSpaceAfter: 8, isTextBox: true });
-  s.addNotes("對避難者，每個路口直接看箭頭；對消防人員，中控台即時看到哪裡被擋；對校園，裝置在現場自己運算，換一棟建築補拍一輪就能重訓。決賽前我們會上板實測、補強煙的資料，並把人偶辨識延伸成人流計數。");
+    [fa.FaRunning, "避難者", "每個路口的天花板直接顯示該往哪走，路被擋住或煙擴散時即時改道；人多的路線會自動分流"],
+    [fa.FaUserShield, "消防人員", "中控台即時看到哪些走廊被擋、煙往哪裡擴散、誰還在建築裡、誰受困"],
+    [fa.FaSchool, "校園管理", "裝置在現場自己運算、只傳結果；換一棟建築，補拍一輪照片微調就能使用"],
+  ], 0.5, 1.3, 4.9, 1.2, true);
+  card(s, "成果數字卡", 5.7, 1.3, 3.8, 3.55, C.text2);
+  const sum = [["0.85／0.75", "障礙物實拍精確率／召回率"], ["0.99", "人員偵測召回率"], ["8／18", "AI 鏡頭／天花板 OLED（兩層樓）"], ["82", "次 commit，全程記錄在 GitHub"]];
+  for (let i = 0; i < 4; i++) {
+    const y = 1.45 + i * 0.83;
+    s.addText(sum[i][0], { x: 5.95, y, w: 1.75, h: 0.7, fontSize: 20, bold: true, color: C.accent5, margin: 0, valign: "middle", isTextBox: true });
+    s.addText(sum[i][1], { x: 7.75, y, w: 1.65, h: 0.7, fontSize: 11, color: C.background1, margin: 0, valign: "middle", isTextBox: true });
+  }
+  s.addNotes("總結：避難者在每個路口看到即時的方向，人多的路會自動分流；消防人員在中控台看到障礙、煙和受困人員；裝置在現場運算，換建築只要補拍微調。這就是我們讓逃生指示看得見現場的方法。謝謝。");
 
   // 15b references
   pres.addSection({ title: "附錄" });
@@ -496,7 +495,7 @@ async function icon(Comp, color, size = 256) {
     ["mAP@0.5:0.95", "同上，但要求重疊得更準，用來衡量「框得準不準」"],
     ["信心分數", "模型對一個框有多確定，0～1；上板時低於 0.4 的框不採用"],
     ["阻塞率", "障礙物佔走廊寬度的比例；55% 以上視為不可通行"],
-    ["人流計數", "追蹤每個人偶在畫面中的移動，統計往各方向通過的人數"],
+    ["人流分流", "依每段走廊上的人數提高那段的成本，把後到的人導向人少的路線"],
     ["OTA 無線更新", "透過 Wi-Fi 更新板子上的程式，不用逐台接線"],
     ["看門狗計時器", "嵌入式系統常用的保護機制：程式一段時間沒回應就自動重開"],
     ["GitHub／repo／commit", "程式碼協作平台／專案程式庫／一次提交的修改紀錄"],

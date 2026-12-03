@@ -30,7 +30,7 @@ def to_json(step, st, leds, cams_online, people=None, net=None):
         risk = min(1.0, 0.65 * s["smoke"] + 0.45 * s["rate"] + (0.3 if s["gate"] else 0))
         segs.append(dict(id=k, floor=s["floor"], a=list(s["seg"][0]), b=list(s["seg"][1]), rate=round(s["rate"], 2),
                          gate=s["gate"], smoke=round(s["smoke"], 2), risk=round(risk, 2), items=s["items"],
-                         unknown=s.get("unknown", False), hw=E.seg_hw(s["floor"], s["seg"])))
+                         unknown=s.get("unknown", False), crowd=s.get("crowd", 0), hw=E.seg_hw(s["floor"], s["seg"])))
     cams = []
     for fl in E.FLOORS:
         for c in E.CAMS:

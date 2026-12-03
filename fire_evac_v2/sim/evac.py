@@ -162,6 +162,7 @@ def fuse(dets_by_cam):
 
 # ---------------- routing ----------------
 W_OBS, W_SMOKE, W_PRED, W_FIRE = 2.5, 8.0, 4.0, 5.0
+W_CROWD = 0.35          # 人流分流：走廊上每多一個人，這段的成本 +35%，後面的人就會被導向人少的路線
 
 
 def predict(state, fire=None):
@@ -197,6 +198,7 @@ def build_graph(state, stairs_open=("W", "E"), fire=None):
         if s["gate"] or s["rate"] >= BLOCK_RATE:
             continue
         m = (1 + W_OBS * s["rate"]) * (1 + W_SMOKE * s["smoke"] + W_PRED * max(0.0, s["pred"] - s["smoke"]) + W_FIRE * s["fire_near"])
+        m *= 1 + W_CROWD * s.get("crowd", 0)      # 人流分流（crowd = 這段走廊上的人數，由伺服器依人員位置填入）
         if s["smoke"] >= 0.85:
             m *= 3
         w = L * m
@@ -211,6 +213,17 @@ def build_graph(state, stairs_open=("W", "E"), fire=None):
             G.setdefault((1,) + ij, []).append(((2,) + ij, 60.0))     # walking down: normal
             G.setdefault((2,) + ij, []).append(((1,) + ij, 600.0))    # walking up into the fire floor: last resort
     return G
+
+
+def crowd_count(state, people):
+    """people: [(floor, x, y), ...] -> 每段走廊上的人數寫進 state[seg]["crowd"]（人流分流用）"""
+    for s in state.values():
+        s["crowd"] = 0
+    for fl, x, y in people:
+        seg = locate(fl, x, y) if fl in FLOORS else None
+        if seg:
+            state[seg_name(fl, seg)]["crowd"] += 1
+    return state
 
 
 def plan(state, stairs_open=("W", "E"), fire=None):

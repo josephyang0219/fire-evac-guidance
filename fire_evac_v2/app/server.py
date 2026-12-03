@@ -385,13 +385,15 @@ def compute():
         if tool == "obs": s["rate"] = max(s["rate"], 0.5); s["items"].append(("manual", 0.5))
         if tool == "gate": s.update(gate=True, rate=1.0); s["items"].append(("gate", 1.0))
         if tool == "smoke": s["smoke"] = max(s["smoke"], 0.7)
+    campeople = cam_people()
+    E.crowd_count(st, [(p["floor"], p["x"], p["y"]) for p in list(S["people"].values()) + campeople])   # 人流分流
     stairs = tuple(k for k, v in S["stairs"].items() if v)
     fire = ST.fire_estimate(st)
     leds, dist = E.plan(st, stairs_open=stairs, fire=fire)
     if not S["sim"]:                    # live boards only: scripted demo steps stay exact
         leds = steady_dirs(leds, dist, E.build_graph(st, stairs, fire))
     people = []
-    allp = list(S["people"].items()) + [(f"cam{n}", p) for n, p in enumerate(cam_people(), 1)]
+    allp = list(S["people"].items()) + [(f"cam{n}", p) for n, p in enumerate(campeople, 1)]
     for pid, p in allp:
         fl = p["floor"]; c = E.FLOORS[fl]["ringc"]
         i, j = min(((i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)), key=lambda ij: (ij[0] * c - p["x"]) ** 2 + (ij[1] * c - p["y"]) ** 2)
