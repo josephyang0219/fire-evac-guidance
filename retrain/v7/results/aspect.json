@@ -1,0 +1,14 @@
+{
+ "n_frames_with_board_dets": 300,
+ "board_min_conf": 0.5,
+ "squash": {
+  "mean_iou": 0.026,
+  "match50": 0.0,
+  "n": 333
+ },
+ "crop16x9": {
+  "mean_iou": 0.015,
+  "match50": 0.0,
+  "n": 333
+ }
+}

@@ -1,0 +1,496 @@
+{
+ "v6": {
+  "empty_L2_傍晚@0.4": {
+   "n": 398,
+   "boxes_per_img": 0.437,
+   "frames_with_fp": 0.384,
+   "by_board": {
+    "333A": 0.598,
+    "436C": 0.276
+   }
+  },
+  "empty_L2_傍晚@0.5": {
+   "n": 398,
+   "boxes_per_img": 0.276,
+   "frames_with_fp": 0.269,
+   "by_board": {
+    "333A": 0.387,
+    "436C": 0.166
+   }
+  },
+  "empty_L3_夜間OLED@0.4": {
+   "n": 398,
+   "boxes_per_img": 0.452,
+   "frames_with_fp": 0.377,
+   "by_board": {
+    "436C": 0.578,
+    "43C8": 0.327
+   }
+  },
+  "empty_L3_夜間OLED@0.5": {
+   "n": 398,
+   "boxes_per_img": 0.204,
+   "frames_with_fp": 0.193,
+   "by_board": {
+    "436C": 0.221,
+    "43C8": 0.186
+   }
+  },
+  "empty_L5_手電筒@0.4": {
+   "n": 48,
+   "boxes_per_img": 0.354,
+   "frames_with_fp": 0.354,
+   "by_board": {
+    "233109": 0.312,
+    "233200": 0.438,
+    "233232": 0.312
+   }
+  },
+  "empty_L5_手電筒@0.5": {
+   "n": 48,
+   "boxes_per_img": 0.25,
+   "frames_with_fp": 0.25,
+   "by_board": {
+    "233109": 0.25,
+    "233200": 0.312,
+    "233232": 0.188
+   }
+  },
+  "obj_436C@0.4": {
+   "cabinet": {
+    "n": 103,
+    "recall": 0.078,
+    "fp": 30
+   },
+   "boxes": {
+    "n": 63,
+    "recall": 0.19,
+    "fp": 3
+   },
+   "furniture": {
+    "n": 85,
+    "recall": 0.212,
+    "fp": 132
+   },
+   "rubble": {
+    "n": 22,
+    "recall": 0.0,
+    "fp": 11
+   },
+   "gate": {
+    "n": 0,
+    "recall": null,
+    "fp": 1
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 10
+   },
+   "person": {
+    "n": 121,
+    "recall": 0.198,
+    "fp": 27
+   }
+  },
+  "obj_436C@0.5": {
+   "cabinet": {
+    "n": 103,
+    "recall": 0.019,
+    "fp": 19
+   },
+   "boxes": {
+    "n": 63,
+    "recall": 0.175,
+    "fp": 2
+   },
+   "furniture": {
+    "n": 85,
+    "recall": 0.2,
+    "fp": 105
+   },
+   "rubble": {
+    "n": 22,
+    "recall": 0.0,
+    "fp": 10
+   },
+   "gate": {
+    "n": 0,
+    "recall": null,
+    "fp": 1
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 2
+   },
+   "person": {
+    "n": 121,
+    "recall": 0.165,
+    "fp": 14
+   }
+  },
+  "smoke1F_off@0.4": {
+   "n": 306,
+   "frames_with_smoke_det": 0.013,
+   "nonsmoke_boxes_per_img": 0.307
+  },
+  "smoke1F_off@0.5": {
+   "n": 306,
+   "frames_with_smoke_det": 0.003,
+   "nonsmoke_boxes_per_img": 0.163
+  },
+  "smoke1F_on@0.4": {
+   "n": 188,
+   "frames_with_smoke_det": 0.952,
+   "nonsmoke_boxes_per_img": 0.213
+  },
+  "smoke1F_on@0.5": {
+   "n": 188,
+   "frames_with_smoke_det": 0.888,
+   "nonsmoke_boxes_per_img": 0.112
+  },
+  "synth_val@0.4": {
+   "cabinet": {
+    "n": 53,
+    "recall": 0.792,
+    "fp": 26
+   },
+   "boxes": {
+    "n": 67,
+    "recall": 0.761,
+    "fp": 17
+   },
+   "furniture": {
+    "n": 52,
+    "recall": 0.885,
+    "fp": 14
+   },
+   "rubble": {
+    "n": 58,
+    "recall": 0.759,
+    "fp": 8
+   },
+   "gate": {
+    "n": 87,
+    "recall": 0.977,
+    "fp": 4
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 234,
+    "recall": 0.923,
+    "fp": 44
+   }
+  },
+  "synth_val@0.5": {
+   "cabinet": {
+    "n": 53,
+    "recall": 0.755,
+    "fp": 24
+   },
+   "boxes": {
+    "n": 67,
+    "recall": 0.746,
+    "fp": 16
+   },
+   "furniture": {
+    "n": 52,
+    "recall": 0.865,
+    "fp": 8
+   },
+   "rubble": {
+    "n": 58,
+    "recall": 0.759,
+    "fp": 5
+   },
+   "gate": {
+    "n": 87,
+    "recall": 0.966,
+    "fp": 3
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 234,
+    "recall": 0.923,
+    "fp": 34
+   }
+  },
+  "obj_436C_mAP50": {
+   "all": 0.167,
+   "per_class": {
+    "cabinet": 0.0772,
+    "boxes": 0.389,
+    "furniture": 0.0968,
+    "rubble": 0.0217,
+    "person": 0.25
+   }
+  },
+  "synth_val_mAP50": {
+   "all": 0.87,
+   "per_class": {
+    "cabinet": 0.749,
+    "boxes": 0.821,
+    "furniture": 0.891,
+    "rubble": 0.833,
+    "gate": 0.974,
+    "person": 0.952
+   }
+  }
+ },
+ "v7": {
+  "empty_L2_傍晚@0.4": {
+   "n": 398,
+   "boxes_per_img": 0.02,
+   "frames_with_fp": 0.02,
+   "by_board": {
+    "333A": 0.035,
+    "436C": 0.005
+   }
+  },
+  "empty_L2_傍晚@0.5": {
+   "n": 398,
+   "boxes_per_img": 0.005,
+   "frames_with_fp": 0.005,
+   "by_board": {
+    "333A": 0.01,
+    "436C": 0.0
+   }
+  },
+  "empty_L3_夜間OLED@0.4": {
+   "n": 398,
+   "boxes_per_img": 0.0,
+   "frames_with_fp": 0.0,
+   "by_board": {
+    "436C": 0.0,
+    "43C8": 0.0
+   }
+  },
+  "empty_L3_夜間OLED@0.5": {
+   "n": 398,
+   "boxes_per_img": 0.0,
+   "frames_with_fp": 0.0,
+   "by_board": {
+    "436C": 0.0,
+    "43C8": 0.0
+   }
+  },
+  "empty_L5_手電筒@0.4": {
+   "n": 48,
+   "boxes_per_img": 0.104,
+   "frames_with_fp": 0.104,
+   "by_board": {
+    "233109": 0.125,
+    "233200": 0.188,
+    "233232": 0.0
+   }
+  },
+  "empty_L5_手電筒@0.5": {
+   "n": 48,
+   "boxes_per_img": 0.083,
+   "frames_with_fp": 0.083,
+   "by_board": {
+    "233109": 0.125,
+    "233200": 0.125,
+    "233232": 0.0
+   }
+  },
+  "obj_436C@0.4": {
+   "cabinet": {
+    "n": 103,
+    "recall": 0.631,
+    "fp": 27
+   },
+   "boxes": {
+    "n": 63,
+    "recall": 0.825,
+    "fp": 2
+   },
+   "furniture": {
+    "n": 85,
+    "recall": 0.412,
+    "fp": 6
+   },
+   "rubble": {
+    "n": 22,
+    "recall": 0.136,
+    "fp": 10
+   },
+   "gate": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 121,
+    "recall": 0.893,
+    "fp": 2
+   }
+  },
+  "obj_436C@0.5": {
+   "cabinet": {
+    "n": 103,
+    "recall": 0.631,
+    "fp": 22
+   },
+   "boxes": {
+    "n": 63,
+    "recall": 0.794,
+    "fp": 2
+   },
+   "furniture": {
+    "n": 85,
+    "recall": 0.376,
+    "fp": 4
+   },
+   "rubble": {
+    "n": 22,
+    "recall": 0.136,
+    "fp": 6
+   },
+   "gate": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 121,
+    "recall": 0.876,
+    "fp": 1
+   }
+  },
+  "smoke1F_off@0.4": {
+   "n": 306,
+   "frames_with_smoke_det": 0.0,
+   "nonsmoke_boxes_per_img": 1.229
+  },
+  "smoke1F_off@0.5": {
+   "n": 306,
+   "frames_with_smoke_det": 0.0,
+   "nonsmoke_boxes_per_img": 0.905
+  },
+  "smoke1F_on@0.4": {
+   "n": 188,
+   "frames_with_smoke_det": 0.0,
+   "nonsmoke_boxes_per_img": 0.128
+  },
+  "smoke1F_on@0.5": {
+   "n": 188,
+   "frames_with_smoke_det": 0.0,
+   "nonsmoke_boxes_per_img": 0.106
+  },
+  "synth_val@0.4": {
+   "cabinet": {
+    "n": 53,
+    "recall": 0.811,
+    "fp": 16
+   },
+   "boxes": {
+    "n": 67,
+    "recall": 0.836,
+    "fp": 11
+   },
+   "furniture": {
+    "n": 52,
+    "recall": 0.846,
+    "fp": 1
+   },
+   "rubble": {
+    "n": 58,
+    "recall": 0.983,
+    "fp": 4
+   },
+   "gate": {
+    "n": 87,
+    "recall": 0.966,
+    "fp": 1
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 234,
+    "recall": 0.936,
+    "fp": 13
+   }
+  },
+  "synth_val@0.5": {
+   "cabinet": {
+    "n": 53,
+    "recall": 0.698,
+    "fp": 13
+   },
+   "boxes": {
+    "n": 67,
+    "recall": 0.836,
+    "fp": 10
+   },
+   "furniture": {
+    "n": 52,
+    "recall": 0.827,
+    "fp": 0
+   },
+   "rubble": {
+    "n": 58,
+    "recall": 0.983,
+    "fp": 2
+   },
+   "gate": {
+    "n": 87,
+    "recall": 0.966,
+    "fp": 1
+   },
+   "smoke": {
+    "n": 0,
+    "recall": null,
+    "fp": 0
+   },
+   "person": {
+    "n": 234,
+    "recall": 0.932,
+    "fp": 8
+   }
+  },
+  "obj_436C_mAP50": {
+   "all": 0.676,
+   "per_class": {
+    "cabinet": 0.706,
+    "boxes": 0.876,
+    "furniture": 0.552,
+    "rubble": 0.283,
+    "person": 0.964
+   }
+  },
+  "synth_val_mAP50": {
+   "all": 0.923,
+   "per_class": {
+    "cabinet": 0.803,
+    "boxes": 0.891,
+    "furniture": 0.915,
+    "rubble": 0.963,
+    "gate": 0.987,
+    "person": 0.978
+   }
+  }
+ }
+}
