@@ -7,6 +7,7 @@ import math, heapq
 import numpy as np
 
 CLASSES = ["cabinet", "boxes", "furniture", "rubble", "gate", "smoke", "person"]   # 6 = person：7 類模型（retrain/）才有
+EDGE_Y, EDGE_CONF = 0.92, 0.90   # obstacle box whose bottom is in the last 8% of the frame counts only from this confidence up
 F_LENS, SW, SH = 2.9821, 5.6, 3.15          # equisolid fisheye, HFOV 112 / DFOV 130
 IMG_W, IMG_H = 640, 360
 TILT = 18.0
@@ -138,6 +139,8 @@ def fuse(dets_by_cam):
                             s = st[seg_name(fl, seg)]
                             s["smoke"] = max(s["smoke"], min(1.0, conf * (0.5 + 4 * w * h)))
                 continue
+            if name != "gate" and yb > IMG_H * EDGE_Y and conf < EDGE_CONF:
+                continue                     # 2026-12-04: 框底貼著畫面下緣又不夠確定（2E 暗光誤判「家具」0.68）：略過
             pc = None if (name == "gate" or yb > IMG_H * 0.97) else unproject(fl, cam, cx * IMG_W, yb, FLOOR_TOP)
             seg = locate(fl, *pc) if pc else None
             if not seg:   # bottom edge hidden or off the corridor: use the box centre at the object's typical half height

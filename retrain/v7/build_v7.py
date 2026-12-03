@@ -41,7 +41,8 @@ SMOKE = {
     (G3, "2E"): dict(use="skip"), (G3, "2N"): dict(use="skip"),             # 沒標物件；2E 霧很淡不確定
 }
 VAL_OBS = {"障礙物-11", "障礙物-12"}
-INDOOR_SUBS = {"一般室內光線空模型"}                    # 20261204_021256 匯出
+INDOOR_SUBS = {"一般室內光線空模型": "L_一般室內",     # 20261204_021256 匯出（8 台各 16 張）
+               "無光線空模型": "L_無光線"}          # 20261204_033200 匯出（8 台各 206 張；2E 暗光誤判「家具」的情境）
 INDOOR_TRAIN = os.environ.get("INDOOR_TRAIN", "0") == "1"  # v7c 訓練時設 1
 indoor = {}
 
@@ -85,7 +86,7 @@ for r in recs:
     light = light_of(r["sub"]); b = r["board"]
     lines = [" ".join(l) for l in r["lines"]]
     if r["sub"] in INDOOR_SUBS:   # 12-04 一般室內光線空模型：困難負樣本，切分在迴圈後依時間做
-        indoor.setdefault(r["slot"], []).append(r)
+        indoor.setdefault((r["sub"], r["slot"]), []).append(r)
         continue
     if r["sub"].startswith("空場景"):
         lines = []
@@ -98,11 +99,12 @@ for r in recs:
 
 # 一般室內光線空模型（12-04，8 台各 16 張，標註全空）。v6／v7b 在這組的誤判見 README「一般室內光線」一節。
 # v7c 才用：436C 整台＋其他每台時間最後 25% 當 holdout（不隨機）；INDOOR_TRAIN=0（預設）時整組都當 holdout，不進訓練。
-for slot, rs in sorted(indoor.items()):
+for (sub, slot), rs in sorted(indoor.items()):
+    lt = INDOOR_SUBS[sub]
     rs.sort(key=lambda x: os.path.basename(x["img"]))
     for k, r in enumerate(rs):
         hold = (not INDOOR_TRAIN) or r["board"] == HOLD_BOARD or k >= int(len(rs) * 0.75)
-        add(r["img"], [], "test:empty_L_一般室內" if hold else "train", r["board"], "L_一般室內", "empty", f"{slot}#{k}")
+        add(r["img"], [], "test:empty_" + lt if hold else "train", r["board"], lt, "empty", f"{slot}#{k}")
 
 for (sub, slot), rs in sorted(by_slot.items()):
     rule = SMOKE[(sub, slot)]
