@@ -308,7 +308,7 @@ th{color:var(--muted);font-weight:500}
       <div class="cams" id="camToggles"></div>
       <p class="hint">關閉的鏡頭模擬故障；它負責的走廊沿用最後一次的資訊並以虛線框標示「未確認」。</p>
     </div>
-    <div class="card">
+    <div class="card" id="netCard">
       <h3>資料傳輸品質</h3>
       <div class="tw"><table><thead><tr><th>節點</th><th>延遲</th><th>掉包</th><th>推論</th><th>最後更新</th></tr></thead><tbody id="net"></tbody></table></div>
       <div class="slider" style="margin-top:8px"><label for="netLag">模擬延遲</label><input type="range" id="netLag" min="0" max="400" step="20" value="0"><output id="oLag">+0 ms</output></div>
@@ -621,9 +621,9 @@ function renderPanels(st){
   if (S.me){ const r = S.myRoute; const d = r && r.ok ? (r.first === "HERE" ? "N" : r.first) : "X";
     big.className = "big" + (d === "X" ? " bad" : (d === "DOWN" || d === "UP") ? " stair" : ""); big.innerHTML = arrowIcon(d);
     document.getElementById("mypos").textContent = `${S.me.floor}F・${ROLE_NAME[S.role]}`;
-    const m = r && r.ok ? Math.round(r.parts.reduce((a, p) => a+p.len, 0)/10) : 0;
+    const m = r && r.ok ? Math.round(r.parts.reduce((a, p) => a+p.len, 0)*40/1000) : 0;   // 模型 1:40，mm → 實際公尺
     document.getElementById("guideWhat").textContent = d === "X" ? "原地待援" : `${DIR_NAME[d]}${r.steps[0] ? "，到" + r.steps[0].to : ""}`;
-    document.getElementById("guideDetail").textContent = d === "X" ? "周圍路線都被堵住或煙太濃。請關門、壓低身體，消防員已收到你的位置。" : `約 ${m} 公尺、步行約 ${Math.max(1, Math.round(m/1.2))} 秒（模型比例 1:100）`;
+    document.getElementById("guideDetail").textContent = d === "X" ? "周圍路線都被堵住或煙太濃。請關門、壓低身體，消防員已收到你的位置。" : `約 ${m} 公尺、步行約 ${Math.max(1, Math.round(m/1.2))} 秒（模型比例 1:40）`;
     document.getElementById("steps").innerHTML = r && r.ok ? r.steps.map((s, k) => `<li><span class="stepn">${k+1}</span>${s.d === "DOWN" ? "走樓梯下到 " + s.to : s.d === "UP" ? "走樓梯上到 " + s.to : DIR_NAME[s.d] + "，走到" + s.to}</li>`).join("") : ""; }
   const segs = st.segments; const blk = segs.filter(blocked); const sm = segs.filter(s => s.smoke > .2); const pr = segs.filter(s => s.pred-s.smoke >= .2);
   const hot = [...segs].sort((a, b) => b.risk-a.risk).filter(s => s.risk > .15).slice(0, 3);
@@ -996,7 +996,10 @@ function openDev(mac){
 function send(m){ if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m)); }
 function boot(){
   if (EMBED){ const dc = document.getElementById("devCard"); if (dc) dc.hidden = true; const ll = document.getElementById("labelLink"); if (ll) ll.hidden = true; S.seq = EMBED.seq; S.images = EMBED.images || {}; stepEl.max = S.seq.length-1; S.me = {floor:2, x:60, y:102}; setStep(0);
-    document.getElementById("linktxt").textContent = "回放模式（模擬世界）"; document.getElementById("linkdot").className = "dot warn"; return; }
+    document.getElementById("linktxt").textContent = EMBED.label || "回放模式（模擬世界）";
+    for (const q of [".statbar", "#statTbl", "#wallFree", "#wifiCard", "#netCard"]){ const e = document.querySelector(q); if (e) e.hidden = true; }
+    { const e = document.getElementById("wallLive"); if (e && e.parentElement) e.parentElement.hidden = true; }
+    if (EMBED.openDev){ const d = document.getElementById("dev"); if (d) d.open = true; } document.getElementById("linkdot").className = "dot warn"; return; }
   try {
     const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws"); S.ws = ws;
     ws.onopen = () => { S.live = true; document.getElementById("linktxt").textContent = "即時連線"; document.getElementById("linkdot").className = "dot ok"; };
