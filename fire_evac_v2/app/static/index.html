@@ -228,7 +228,7 @@ th{color:var(--muted);font-weight:500}
     <b>條件辨識統計</b>
     <label for="statLight">光線</label><select id="statLight"><option value="L1">L1 模型燈全開</option><option value="L2">L2 白天</option><option value="L3">L3 晚上室內燈</option><option value="L4">L4 很暗</option><option value="L5">L5 手電筒</option><option value="L6">L6 移動陰影</option><option value="L7">L7 開關燈</option><option value="L8">L8 OLED 箭頭</option></select>
     <label for="statScene">情境</label><input id="statScene" placeholder="例：空場景、障礙＋跳棋" maxlength="40">
-    <button class="btn primary" id="statStart">開始統計</button><button class="btn" id="statStop" disabled>結束統計</button>
+    <button class="btn primary" id="statStart">開始統計</button><button class="btn" id="statStop" disabled>結束統計</button><button class="btn" id="statReset" title="統計中：計數歸零、從現在重新計時（不存檔）；沒在統計：收掉上一段的表格。已存的檔案不會刪">清空</button>
     <span class="mono hint" id="statInfo"></span>
   </div>
   <div id="statTbl" class="tw"></div>
@@ -1031,4 +1031,5 @@ document.getElementById("wifiSave").onclick = () => {
 };
 document.getElementById("statStart").onclick = () => send({type:"stats_start", light:document.getElementById("statLight").value, scene:document.getElementById("statScene").value.trim()});
 document.getElementById("statStop").onclick = () => send({type:"stats_stop"});
+document.getElementById("statReset").onclick = () => send({type:"stats_reset"});
 </script>

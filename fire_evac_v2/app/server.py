@@ -592,6 +592,15 @@ async def post_stats_start(light: str = "", scene: str = ""):
     return JSONResponse({"ok": not err, "error": err})
 
 
+@app.post("/api/stats/reset")
+async def post_stats_reset():
+    if not STAT.RUN:
+        S["stats_last"] = None
+    msg = STAT.reset(DEV)
+    await broadcast()
+    return JSONResponse({"ok": True, "text": msg})
+
+
 @app.post("/api/stats/stop")
 async def post_stats_stop():
     res, err = STAT.stop()
@@ -770,6 +779,10 @@ async def ws_ep(ws: WebSocket):
                 freeze_set(bool(m.get("on")))
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
                 dirtest_set(m.get("dir"), m.get("sec", 60))
+            elif t == "stats_reset":                # 清空：統計中歸零重來；沒在統計就收掉上一段的表格
+                if not STAT.RUN:
+                    S["stats_last"] = None
+                await ws.send_text(json.dumps({"type": "stats_msg", "ok": True, "text": STAT.reset(DEV)}, ensure_ascii=False))
             elif t in ("stats_start", "stats_stop"):   # 條件辨識統計（stats.py）
                 if t == "stats_start":
                     err = STAT.start(m.get("light"), m.get("scene"), DEV); res = None

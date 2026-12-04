@@ -92,6 +92,16 @@ def live():
                                 cls={k: v[0] for k, v in a["cls"].items()}, runs=a["runs"]) for m, a in RUN["boards"].items()})
 
 
+def reset(dev):
+    """清空（2026-12-04）：統計中 → 計數歸零、從現在重新計時（同樣的光線與情境，不存檔）；回傳給使用者的訊息"""
+    global RUN
+    if not RUN:
+        return "已清空上一段的表格（存檔不受影響）"
+    t0 = time.time()
+    RUN = dict(RUN, t0=t0, boards={m: _acc(d, t0) for m, d in dev.items()})
+    return "計數已歸零，從現在重新統計（這段不存檔）"
+
+
 def _safe(t):
     return re.sub(r'[\\/:*?"<>|\s]+', "_", t).strip("_")[:40] or "未命名"
 
