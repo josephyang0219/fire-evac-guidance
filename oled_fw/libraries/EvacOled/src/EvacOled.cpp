@@ -293,7 +293,7 @@ bool EvacOled::sendData(const SlotConfig &c, const uint8_t *d, uint8_t n) {
   return busWrite(c.bus, c.addr, buf, n + 1);
 }
 
-bool EvacOled::initPanel(uint8_t i) {
+bool EvacOled::initPanel(uint8_t i, bool blankFirst) {
   const SlotConfig &c = slots_[i];
   const bool tall = c.panel == Panel::P128x64;
   const uint8_t init[] = {
@@ -312,7 +312,9 @@ bool EvacOled::initPanel(uint8_t i) {
       0xA4, 0xA6,              // 依 RAM 顯示、不反白
   };
   State &s = state_[i];
-  s.online = command(c, init, sizeof(init));
+  // blankFirst = false（定期重設）：略過第一個 0xAE，螢幕本來亮著就不會閃一下
+  s.online = blankFirst ? command(c, init, sizeof(init)) : command(c, init + 1, sizeof(init) - 1);
+  s.refreshedAt = millis();
   s.drawnIcon = kIconUnknown;
   s.dirty = true;
   s.shownOn = false;
@@ -484,10 +486,15 @@ void EvacOled::update() {
     blinkOn_ = !blinkOn_;
   }
 
+  bool refreshed = false;                // 每次 update() 最多定期重設一塊，攤開時間
   for (uint8_t i = 0; i < count_; ++i) {
     State &s = state_[i];
     if (!s.online) {
       if ((int32_t)(now - s.retryAt) < 0 || !initPanel(i)) continue;
+    } else if (refreshMs_ && !refreshed && now - s.refreshedAt >= refreshMs_) {
+      refreshed = true;
+      if (!initPanel(i, false)) continue;   // 送不到：initPanel 已標離線、2 秒後重試
+      s.shownOn = !(!s.blink || blinkOn_);  // 一定重送一次顯示開／關（重置過的螢幕是關著的）
     }
     const SlotConfig &c = slots_[i];
     if (s.dirty) {

@@ -108,6 +108,11 @@ class EvacOled {
   // 閃爍週期（亮、暗各半），預設 500 ms → 1 Hz
   void setBlinkPeriod(uint16_t ms) { blinkPeriod_ = ms; }
 
+  // 2026-12-15：定期重送初始化指令並重畫（0 = 不做，預設）。電壓瞬間掉下去時 SSD1306 會自己重置成「顯示關閉」，
+  // 但仍回 ACK，update() 看不出來、畫面一直黑。設了之後每塊每 ms 毫秒重設一次（不先關顯示，畫面不閃），
+  // 每次 update() 最多做一塊；送不到的照舊標離線、每 2 秒重試。
+  void setRefreshPeriod(uint32_t ms) { refreshMs_ = ms; }
+
   // 掃描並列出每條匯流排（含多工器各通道）看得到的位址，接線除錯用
   void scan(Print &out);
 
@@ -120,13 +125,14 @@ class EvacOled {
     bool shownOn = true;     // 目前顯示是否開著（閃爍用）
     int8_t drawnIcon = -2;   // 螢幕上現在的圖示；-1 = 全黑，-2 = 未知
     uint32_t retryAt = 0;
+    uint32_t refreshedAt = 0; // 上次初始化的時間（定期重設用）
   };
 
   bool select(const SlotConfig &c);
   bool reach(const SlotConfig &c);                                   // 這塊有沒有 ACK（也讓匯流排回到乾淨狀態）
   bool command(const SlotConfig &c, const uint8_t *cmds, uint8_t n); // reach() 後送指令
   bool sendData(const SlotConfig &c, const uint8_t *d, uint8_t n);  // 送一段畫面資料（0x40 開頭）
-  bool initPanel(uint8_t i);
+  bool initPanel(uint8_t i, bool blankFirst = true);
   bool draw(uint8_t i, int8_t icon);
   int8_t iconFor(const SlotConfig &c, Sign s) const;
 
@@ -139,6 +145,7 @@ class EvacOled {
   bool useHal_ = false;
   State state_[kMaxSlots];
   uint16_t blinkPeriod_ = 500;
+  uint32_t refreshMs_ = 0;      // 定期重設週期，0 = 不做
   bool blinkOn_ = true;
   uint32_t blinkAt_ = 0;
 };

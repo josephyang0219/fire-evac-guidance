@@ -137,6 +137,7 @@ th{color:var(--muted);font-weight:500}
 .tile.offline .vid img{filter:grayscale(1) brightness(.45)}
 .tile.camstop .vid img{filter:grayscale(1) brightness(.6)}
 .tile.camstop .msg{color:#ffb4a8;font-weight:600;font-size:14px}
+.tile.oledbad .msg{color:#ffd27a;font-weight:600;font-size:13px}   /* FW 2.24: OLED 沒回應 */
 .tile.over{outline:3px dashed var(--stair);outline-offset:-3px}
 .tile.sel{outline:3px solid var(--stair);outline-offset:-3px}
 .tile.target .vid::after{content:"放到這裡";position:absolute;inset:auto 6px 6px auto;background:var(--stair);color:#fff;font-size:12px;padding:2px 8px;border-radius:999px}
@@ -918,6 +919,15 @@ function wallClick(t){
   if (t.dataset.mac){ WALL.sel = WALL.sel === t.dataset.mac ? null : t.dataset.mac; updateWall(S.cur); return; }
   if (t.dataset.slot && S.cur && !wallDevs().length) openCam(t.dataset.slot);
 }
+// FW 2.24：板子回報 ol = 每塊 OLED 一個字元（1 有回應、0 沒回應），順序同 hub_node 的 OLED_MAP
+const OLED_IDS = {"1N":["西北角","北中段","中央"],"1E":["東北角","東中段"],"1S":["東南角","南中段"],"1W":["西南角","西中段"],
+                  "2N":["西北角","北中段","中央"],"2E":["東北角","東中段"],"2S":["東南角","南中段"],"2W":["西南角","西中段"]};
+function oledBad(d){
+  if (!d || !d.ol || d.ol.indexOf("0") < 0) return "";
+  const names = OLED_IDS[d.slot] || [];
+  const bad = [...d.ol].map((c, k) => c === "0" ? (names[k] || `第 ${k + 1} 塊`) : null).filter(Boolean);
+  return `OLED 沒回應：${bad.join("、")}（${d.ol.split("1").length - 1}/${d.ol.length} 正常；多半是供電或接線）`;
+}
 function fillTile(t, d, slot){
   const img = t.querySelector("img"), cv = t.querySelector("canvas"), msg = t.querySelector(".msg");
   t.querySelector("b").textContent = slot ? SLOT_NAMES[slot] : (d ? d.mac.slice(-4) : "");
@@ -929,7 +939,8 @@ function fillTile(t, d, slot){
     t.querySelector(".who").title = t.querySelector(".who").textContent;
     t.querySelector(".bBlink").hidden = !online; t.querySelector(".bBig").hidden = false;
     msg.textContent = !online ? (d.age == null ? "等待連線" : "離線：多半是斷了 Wi-Fi（目前韌體只在開機時連線，不會自己重連），按板子的 RST 重開")
-      : d.cam_stop ? `鏡頭停${d.cam === "retry" ? "（板子正在重開鏡頭）" : d.camr ? `（已自救 ${d.camr} 次）` : ""}` : (has ? "" : "等待畫面…");
+      : d.cam_stop ? `鏡頭停${d.cam === "retry" ? "（板子正在重開鏡頭）" : d.camr ? `（已自救 ${d.camr} 次）` : ""}`
+      : oledBad(d) ? oledBad(d) : (has ? "" : "等待畫面…");
   } else {
     delete t.dataset.mac; t.draggable = false; t.querySelector(".bBlink").hidden = true;
     const c = slot && S.cur && (S.cur.cams || []).find(x => x.id === slot);
@@ -941,6 +952,7 @@ function fillTile(t, d, slot){
   }
   t.classList.toggle("empty", !d && !online); t.classList.toggle("offline", !!d && !online);
   t.classList.toggle("camstop", !!d && online && !!d.cam_stop);   // FW 2.22: 鏡頭停
+  t.classList.toggle("oledbad", !!d && online && !d.cam_stop && !!oledBad(d));   // FW 2.24: 有 OLED 沒回應
   t.classList.toggle("sel", !!d && WALL.sel === d.mac); t.classList.toggle("target", !!WALL.sel && !!slot && (!d || d.mac !== WALL.sel));
   img.hidden = !has; t.querySelector(".det").textContent = online ? detSummary(dets) : "";
   t._dets = online ? dets : []; drawBoxes(cv, t._dets);

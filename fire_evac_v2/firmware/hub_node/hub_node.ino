@@ -81,7 +81,7 @@
 #endif
 char SERVER[16] = EVAC_SERVER_IP;       // FW 2.20: the laptop on the hotspot in use (set by wlJoin)
 const int   PORT = EVAC_SERVER_PORT;
-const char* FW = "2.23";               // bump for every OTA release: the OTA server checks it after the reboot
+const char* FW = "2.24";               // bump for every OTA release: the OTA server checks it after the reboot
 extern int wlCur;                       // FW 2.20 Wi-Fi list (defined further down; used by the serial test commands)
 void wlPrint(); void wlSwitch(int k, const char* why); const char* wlSsid(); void wlStartTry(int k);
 #define WL_MAX 3                        // here, not with the rest: the Arduino builder puts its prototypes above the sketch's own code
@@ -304,12 +304,21 @@ void applyIsp(const String& resp) {
   Serial.println(line);
 }
 
+// FW 2.24 (2026-12-15): 1F NW + SW corner OLEDs stayed dark (NW reported "none" since 12-02) and lit up again once the
+// boards were powered from the laptop's USB -> supply sag. An SSD1306 that browns out resets to "display off" but still
+// ACKs, so the library never noticed. Now every OLED gets its init sequence (without the leading display-off, no flicker)
+// plus a full redraw every OLED_REFRESH_MS, one display per update(); one that does not ACK goes offline and is retried
+// every 2 s as before. Each report also carries "ol": one char per own OLED, '1' = answering, '0' = not (console shows it).
+const uint32_t OLED_REFRESH_MS = 20000;
+String oledStates() { String o; for (int k = 0; k < N_OWN; k++) o += oled.online(k) ? '1' : '0'; return o; }
+
 void defineSlot(const String& slot) {
   oled.setAll(Sign::Off); oled.update();      // blank the old position's displays before re-pointing the library
   mySlot = slot; N_OWN = 0; camSlotSave(slot);   // FW 2.22: slot kept in AON for the next boot's stagger
   for (int r = 0; r < N_MAP && N_OWN < MAX_OWN; r++)
     if (slot == OLED_MAP[r].slot) own[N_OWN++] = OLED_MAP[r].cfg;
   uint8_t ok = oled.begin(own, N_OWN);
+  oled.setRefreshPeriod(OLED_REFRESH_MS);     // FW 2.24: re-init + redraw each OLED every 20 s (see OLED_REFRESH_MS)
 #ifdef Arduino_OTA_MODE
   otaInfoAt = 0;                              // tell the OTA server about the new slot right away
 #endif
@@ -905,7 +914,7 @@ void loop() {
   AT("camCheck"); camCheck();                                                  // FW 2.16: camera self-rescue
   AT("ObjDet.getResult"); std::vector<ObjectDetectionResult> res = ObjDet.getResult();
   // rssi = Wi-Fi signal (dBm), up = seconds since boot: the console shows both, so weak signal / reboots / power loss can be told apart
-  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"nn\":" + nnLastRate + ",\"cam\":\"" + camState + "\",\"camr\":" + camRescues +
+  String body = String("{\"seq\":") + (++seq) + ",\"fps\":" + (1000 / POST_MS) + ",\"fw\":\"" + FW + "\",\"rssi\":" + WiFi.RSSI() + ",\"up\":" + (millis() / 1000) + ",\"nn\":" + nnLastRate + ",\"cam\":\"" + camState + "\",\"camr\":" + camRescues + ",\"ol\":\"" + oledStates() + "\"" +
                 ",\"ssid\":\"" + wlSsid() + "\",\"wifiv\":" + wl.ver + ",\"wl\":" + (wlCur + 1) +
                 ",\"wres\":\"" + wlRes + "\",\"wressid\":\"" + wlResSsid + "\",\"dets\":[";   // FW 2.23: last try   // FW 2.20: hotspot in use
   for (size_t i = 0; i < res.size(); i++) {

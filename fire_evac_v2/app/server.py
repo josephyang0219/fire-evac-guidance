@@ -280,7 +280,8 @@ def dev_list():
                  dets=d.get("dets", []) if now - d["last"] < 5 else [], frame=bool(d.get("frame")),
                  rssi=d.get("rssi"), up=d.get("up"), boots=d.get("boots", 0), isp=d.get("isp") or {},
                  ssid=d.get("ssid"), wl=d.get("wl"), wres=d.get("wres"), wressid=d.get("wressid"), wifi_ok=None if d.get("wifiv") is None else d.get("wifiv") == hot_version(),
-                 nn=d.get("nn"), cam=d.get("cam"), camr=d.get("camr"), cam_stop=cam_stopped(d, now))
+                 nn=d.get("nn"), cam=d.get("cam"), camr=d.get("camr"), cam_stop=cam_stopped(d, now),
+                 ol=d.get("ol") if now - d["last"] < 5 else None)   # FW 2.24: per-OLED "1"/"0"
             for m, d in sorted(DEV.items(), key=lambda kv: (kv[1]["slot"] or "9", kv[0]))]
 
 
@@ -531,7 +532,7 @@ async def dev_dets(mac: str, req: Request):
         d["boots"] = d.get("boots", 0) + 1          # uptime went backwards: the board rebooted since its last report
     d.update(last=now, fw=b.get("fw", ""), ip=req.client.host if req.client else "", dets=[list(x) for x in b.get("dets", [])][:30],
              rssi=b.get("rssi"), up=b.get("up"), ssid=b.get("ssid"), wifiv=b.get("wifiv"), wl=b.get("wl"), wres=b.get("wres"), wressid=b.get("wressid"),   # FW 2.20: hotspot
-             nn=b.get("nn"), cam=b.get("cam"), camr=b.get("camr"))   # FW 2.19 nn = NN results/s; FW 2.22 camera state
+             nn=b.get("nn"), cam=b.get("cam"), camr=b.get("camr"), ol=b.get("ol"))   # FW 2.24 ol; FW 2.19 nn = NN results/s; FW 2.22 camera state
     if STAT.RUN:                                    # 條件辨識統計：沒在統計時只有這個 if
         STAT.on_report(mac, d, b, now)
     slot = d["slot"]
