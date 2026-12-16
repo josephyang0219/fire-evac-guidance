@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sim"))
 import evac as E, states as ST
 import dataset as DS                    # 錄製＋標記（實拍訓練資料），網頁 /label
 import stats as STAT                    # 條件辨識統計（鏡頭牆上方，光線 L1–L8 × 情境），captures/stats/
+import people_track as PT               # 人偶人流追蹤（8 台鏡頭投影到地板 → 跨幀追蹤 → 走廊人數、出口／樓梯計數）
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # legacy: which junction LEDs each camera HUB drives (9 per floor, 2-3 per HUB); only used for the old "leds" field.
@@ -386,8 +387,12 @@ def compute():
         if tool == "obs": s["rate"] = max(s["rate"], 0.5); s["items"].append(("manual", 0.5))
         if tool == "gate": s.update(gate=True, rate=1.0); s["items"].append(("gate", 1.0))
         if tool == "smoke": s["smoke"] = max(s["smoke"], 0.7)
+    flow_update()
     campeople = cam_people()
-    E.crowd_count(st, [(p["floor"], p["x"], p["y"]) for p in list(S["people"].values()) + campeople])   # 人流分流
+    E.crowd_count(st, [(p["floor"], p["x"], p["y"]) for p in S["people"].values()])   # 人流分流：手機／模擬人員
+    for k, n in PTR.crowd().items():                # ＋鏡頭追蹤到的人偶（people_track，取代每幀直接數人）
+        if k in st:
+            st[k]["crowd"] += n
     stairs = tuple(k for k, v in S["stairs"].items() if v)
     fire = S.get("fire_manual") or ST.fire_estimate(st)     # 2026-12-04: a fire point set on the console map wins
     leds, dist = E.plan(st, stairs_open=stairs, fire=fire)
@@ -404,33 +409,46 @@ def compute():
     js = ST.to_json(step, st, leds, online, people=people, net=net_stats())
     js["dets"] = {f"{k[0]}{k[1]}": v for k, v in S["dets"].items()}
     js["devices"] = dev_list(); js["wizard"] = wiz_state(); js["junctions"] = junc(leds); js["junctions2"] = junc(leds, 2); js["dirtest"] = DIRTEST["dir"] if time.time() < DIRTEST["until"] else None; js["freeze"] = freeze_state(); js["displays"] = display_list(); js["hotspots"] = hot_state(); js["stats"] = STAT.live(); js["stats_last"] = S.get("stats_last")
+    js["flow"] = flow_summary()
     S["state"], S["leds"] = js, leds
     return js
 
 
-CAM_PERSON_CONF = 0.4      # same threshold as the boards' boxes on the camera wall
+CAM_PERSON_CONF = PT.MIN_CONF      # same threshold as the boards' boxes on the camera wall
+PTR = PT.PeopleTracker()
+FLOW_FRESH_S = 1.5                 # a board's last boxes older than this are not used for tracking (offline / stalled)
+
+
+def flow_update():
+    """人偶追蹤：有新的框才更新一次（中控台可能為了別的事重算，同一份框不重複餵，免得誤判框被重複「確認」）；
+    都沒新框時每 0.5 秒餵一次空的，讓消失的目標照常刪除。"""
+    now = time.time()
+    rev = S.get("det_rev", 0)
+    if rev == S.get("flow_rev") and now - (PTR.last_update or 0) < 0.5:
+        return
+    S["flow_rev"] = rev
+    dets = {}
+    for (fl, c), d in S["dets"].items():
+        slot = f"{fl}{c}"
+        if slot in S["cams_off"] or (not S["sim"] and now - S["hubs"].get(slot, {}).get("last", 0) > FLOW_FRESH_S):
+            continue
+        dets[(fl, c)] = d
+    PTR.update_dets(dets, now)
+
+
+def flow_summary():
+    f = PTR.summary()
+    f["since"] = time.strftime("%H:%M:%S", time.localtime(f["since"])) if f["since"] else None
+    return f
 
 
 def cam_people():
-    """人偶（第 6 類）→ 樓層座標：框的底邊中點（腳）投影回地板，落在走廊上才算；兩台鏡頭看到同一個人偶（相距 < 25 mm）只算一次。
+    """鏡頭追蹤到的人偶（people_track 的正式目標，ID 跨幀固定）→ 人員位置清單。
     給消防員看「鏡頭偵測到的避難者」與受困位置；不影響走廊阻塞（evac.fuse 本來就略過 person）。"""
-    pts, now = [], time.time()
-    for (fl, c), dets in S["dets"].items():
-        slot = f"{fl}{c}"
-        if slot in S["cams_off"] or now - S["hubs"].get(slot, {}).get("last", 0) > 5:
-            continue
-        for d in dets:
-            if len(d) < 6 or int(d[0]) != 6 or d[5] < CAM_PERSON_CONF:
-                continue
-            _, cx, cy, w, h, conf = d[:6]
-            q = E.unproject(fl, c, cx * E.IMG_W, min(cy + h / 2, 0.99) * E.IMG_H, E.FLOOR_TOP)
-            if q and E.locate(fl, *q):
-                pts.append((conf, fl, q[0], q[1], slot))
     out = []
-    for conf, fl, x, y, slot in sorted(pts, reverse=True):
-        if any(o["floor"] == fl and math.hypot(o["x"] - x, o["y"] - y) < 25 for o in out):
-            continue
-        out.append(dict(name=f"鏡頭偵測 {fl}F-{sum(o['floor'] == fl for o in out) + 1}", role="evacuee", floor=fl, x=round(x, 1), y=round(y, 1), cam=slot, conf=round(conf, 2)))
+    for t in sorted(PTR.active(), key=lambda t: (t.floor, t.id)):
+        out.append(dict(name=f"鏡頭偵測 {t.floor}F-#{t.id}", role="evacuee", floor=t.floor, x=round(t.x, 1), y=round(t.y, 1),
+                        cam=f"{t.floor}{t.cams[0]}" if t.cams else "", conf=round(t.conf, 2), track=t.id))
     return out
 
 
@@ -511,6 +529,7 @@ def ingest(hub, b):
         h["lost"] += b["seq"] - h["seq"] - 1
     h.update(seq=b.get("seq", 0), n=h["n"] + 1, last=time.time(), fps=b.get("fps", 0), lat=max(0, (time.time() - b.get("ts", time.time())) * 1000))
     S["dets"][(fl, c)] = [tuple(d) for d in b.get("dets", [])]
+    S["det_rev"] = S.get("det_rev", 0) + 1
 
 
 @app.post("/api/hub/{hub}/detections")
@@ -609,6 +628,19 @@ async def post_stats_stop():
         S["stats_last"] = res
     await broadcast()
     return JSONResponse({"ok": not err, "error": err, "result": res})
+
+
+@app.get("/api/flow")
+async def get_flow():
+    # 人流計數：各走廊人數、各走廊通過次數（ab = 往 seg 第二個路口）、出口累計、樓梯進出、目前追蹤目標、最近事件
+    return JSONResponse(flow_summary())
+
+
+@app.post("/api/flow/reset")
+async def post_flow_reset():
+    PTR.reset()
+    await broadcast(now=True)
+    return JSONResponse({"ok": True})
 
 
 @app.get("/api/devframe/{mac}.jpg")
@@ -780,6 +812,8 @@ async def ws_ep(ws: WebSocket):
                 freeze_set(bool(m.get("on")))
             elif t == "dirtest":           # OLED direction test (see DIRTEST)
                 dirtest_set(m.get("dir"), m.get("sec", 60))
+            elif t == "flow_reset":            # 人流計數歸零（走廊通過、出口、樓梯；追蹤目標重新開始）
+                PTR.reset()
             elif t == "stats_reset":                # 清空：統計中歸零重來；沒在統計就收掉上一段的表格
                 if not STAT.RUN:
                     S["stats_last"] = None

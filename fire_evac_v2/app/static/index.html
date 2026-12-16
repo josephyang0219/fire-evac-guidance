@@ -102,6 +102,8 @@ table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:ta
 th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:500}
 .tw{overflow-x:auto}
+.flowtbl{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.flowtbl th,.flowtbl td{padding:2px 6px;text-align:right;border-bottom:1px solid var(--line, #ddd)} .flowtbl th:first-child,.flowtbl td:first-child{text-align:left}
 .mono{font-family:var(--mono)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:20;padding:16px}
 .modal .box{background:var(--panel);border-radius:10px;padding:12px;max-width:760px;width:100%;max-height:calc(100vh - 32px);overflow:auto}
@@ -207,6 +209,12 @@ th{color:var(--muted);font-weight:500}
       <h3>人員位置 <small>點名字可在地圖上標出</small></h3>
       <div class="counts" id="counts"></div>
       <ul class="list" id="ppl"></ul>
+    </div>
+    <div class="card" id="flowCard">
+      <h3>人流計數 <small id="flowSince">鏡頭追蹤人偶</small></h3>
+      <div class="counts" id="flowExits"></div>
+      <div class="tw"><table class="flowtbl" id="flowTbl"></table></div>
+      <div class="row" style="justify-content:space-between;margin-top:6px"><span class="hint" id="flowHint"></span><button class="btn" id="flowReset" title="出口、樓梯、走廊通過次數歸零，追蹤目標重新開始（走廊上目前的人數會在下一幀重新出現）">重設</button></div>
     </div>
     <div class="card">
       <h3>攝影機 <small>點選看畫面</small></h3>
@@ -1020,6 +1028,26 @@ function openDev(mac){
 }
 
 // ---------- data: live server or embedded replay ----------
+// ---------- 人流計數（server people_track.py：鏡頭追蹤人偶 → 走廊人數、出口累計）----------
+const JNAME = {"-1,1":"西北", "0,1":"北", "1,1":"東北", "-1,0":"西", "0,0":"中", "1,0":"東", "-1,-1":"西南", "0,-1":"南", "1,-1":"東南"};
+function segLabel(k){ const m = /^F(\d):(-?\d)(-?\d)-(-?\d)(-?\d)$/.exec(k); if (!m) return [k, "→", "←"];
+  const a = JNAME[m[2] + "," + m[3]], b = JNAME[m[4] + "," + m[5]]; return [`${m[1]}F ${a}—${b}`, `往${b}`, `往${a}`]; }
+const DOOR_ZH = k => ({EXIT_E:"東出口", EXIT_W:"西出口"})[k] || (k.startsWith("STAIR_") ? `${k[7]}F ${k[6] === "W" ? "西北" : "東南"}梯` : k);
+function renderFlow(f){
+  const ex = document.getElementById("flowExits"); if (!ex || !f) return;
+  const st = f.stairs || {}, sc = t => { const a = st[t + "1"] || {}, b = st[t + "2"] || {}; return `2F 進梯 ${b.out || 0}／1F 出梯 ${a.inn || 0}`; };
+  ex.innerHTML = `<span class="tag ok" title="東、西兩個出口累計走出去的人數">出口累計 ${f.exit_total}</span><span class="tag">東出口 ${f.exits.EXIT_E || 0}</span><span class="tag">西出口 ${f.exits.EXIT_W || 0}</span>`
+    + `<span class="tag" title="2F 走進梯塔／1F 從梯口出來">西北梯 ${sc("W")}</span><span class="tag">東南梯 ${sc("E")}</span><span class="tag">追蹤中 ${f.tracks.length}</span>`;
+  const keys = [...new Set([...Object.keys(f.crowd), ...Object.keys(f.passes)])].sort();
+  document.getElementById("flowTbl").innerHTML = keys.length ? `<thead><tr><th>走廊</th><th>目前人數</th><th>通過（方向）</th></tr></thead><tbody>${keys.map(k => {
+    const [n, toB, toA] = segLabel(k), p = f.passes[k] || {ab:0, ba:0};
+    return `<tr><td>${n}</td><td>${f.crowd[k] || 0}</td><td>${p.ab ? toB + " " + p.ab : ""}${p.ab && p.ba ? "、" : ""}${p.ba ? toA + " " + p.ba : ""}${p.ab || p.ba ? "" : "—"}</td></tr>`; }).join("")}</tbody>`
+    : `<tbody><tr><td class="hint">走廊上沒有追蹤到人偶</td></tr></tbody>`;
+  document.getElementById("flowSince").textContent = f.since ? `${f.since} 起累計` : "鏡頭追蹤人偶";
+  const ev = (f.events || []).slice(-1)[0];
+  document.getElementById("flowHint").textContent = ev ? `最近：#${ev.id} ${{pass:"通過", exit:"走出", stair_out:"進樓梯", stair_in:"出樓梯"}[ev.kind] || ev.kind} ${ev.kind === "pass" ? segLabel(ev.where.slice(0, -2))[0] : DOOR_ZH(ev.where)}` : "";
+}
+document.getElementById("flowReset").onclick = () => send({type:"flow_reset"});
 function send(m){ if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(m)); }
 function boot(){
   if (EMBED){ const dc = document.getElementById("devCard"); if (dc) dc.hidden = true; const ll = document.getElementById("labelLink"); if (ll) ll.hidden = true; S.seq = EMBED.seq; S.images = EMBED.images || {}; stepEl.max = S.seq.length-1; S.me = {floor:2, x:60, y:102}; setStep(0);
@@ -1033,7 +1061,7 @@ function boot(){
     ws.onclose = () => { S.live = false; document.getElementById("linktxt").textContent = "連線中斷，重試中"; document.getElementById("linkdot").className = "dot bad"; setTimeout(boot, 2000); };
     ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "stats_msg"){ toast(m.text); return; } if (m.type === "wifi_msg"){ const e = document.getElementById("wifiMsg"); e.textContent = m.text; e.style.color = m.ok ? "" : "var(--bad, #c33)"; S.wifiKey = null; return; } if (m.type === "state"){ S.seq = [m.state]; S.step = 0; S.base = m.state;
       for (const [id, p] of S.people) if (!p.virtual) S.people.delete(id);
-      for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); renderFreeze(m.state.freeze); } };
+      for (const p of (m.state.people || [])) S.people.set(p.id, {...p}); render(); renderDevices(m.state); renderFreeze(m.state.freeze); renderFlow(m.state.flow); } };
   } catch (e) { document.getElementById("linktxt").textContent = "無法連線"; }
 }
 boot();
